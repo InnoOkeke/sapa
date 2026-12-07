@@ -119,14 +119,83 @@ export interface TokenizedStockItem {
   imageUrl: string | null;
   solanaMint: string;
   issuer: string;
+  assetClass: "equity" | "etf";
   referenceSymbol: string;
   referencePriceUsd: number | null;
   onchainPriceUsd: number | null;
   spreadPct: number | null;
   priceChange24hPct: number | null;
+  marketCapUsd: number | null;
   solanaLiquidityUsd: number | null;
   solanaVolume24hUsd: number | null;
   topPoolAddress: string | null;
+  decimals: number;
+}
+
+export type TimeframeKey = "m5" | "h1" | "h6" | "h24";
+
+export type TimeframeMetrics = Record<TimeframeKey, number | null>;
+
+export interface NewsArticle {
+  id: string;
+  title: string;
+  url: string;
+  imageUrl: string | null;
+  author: string | null;
+  sourceName: string;
+  postedAt: string;
+  relatedCoinIds: string[];
+}
+
+export interface MarketTokenItem {
+  mint: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  decimals: number;
+  verified: boolean;
+  poolAddress: string;
+  poolName: string;
+  poolCreatedAt: string | null;
+  dexId: string | null;
+  priceUsd: number | null;
+  marketCapUsd: number | null;
+  liquidityUsd: number | null;
+  priceChangePct: TimeframeMetrics;
+  volumeUsd: TimeframeMetrics;
+}
+
+export interface MarketCommodityItem {
+  id: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  solanaMint: string;
+  issuer: string;
+  issuerKey: "ondo" | "xstocks" | "other";
+  priceUsd: number | null;
+  marketCapUsd: number | null;
+  liquidityUsd: number | null;
+  poolCreatedAt: string | null;
+  priceChangePct: TimeframeMetrics;
+  volumeUsd: TimeframeMetrics;
+  decimals: number;
+}
+
+export interface WatchlistEntry {
+  id: string;
+  walletAddress: string;
+  mint: string;
+  kind: "token" | "stock" | "commodity";
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  createdAt: string;
+  priceUsd: number | null;
+  change24hPct: number | null;
+  volume24hUsd: number | null;
+  liquidityUsd: number | null;
+  marketCapUsd: number | null;
   decimals: number;
 }
 
@@ -148,28 +217,4 @@ export interface InvoiceRecord {
   paidFiatValue: number | null;
   createdAt: string;
   paidAt: string | null;
-}
-
-export interface TaxLedgerRow {
-  id: string;
-  source: "invoice" | "dex_trade";
-  timestamp: string;
-  label: string;
-  tokenSummary: string;
-  amountUsd: number;
-  txHash: string;
-  direction: "inflow" | "swap";
-}
-
-export interface TaxReportResponse {
-  walletAddress: string;
-  updatedAt: string;
-  totals: {
-    paidInvoicesCount: number;
-    invoiceIncomeUsd: number;
-    dexTradesCount: number;
-    dexVolumeUsd: number;
-    realizedPnlUsd: number;
-  };
-  rows: TaxLedgerRow[];
 }

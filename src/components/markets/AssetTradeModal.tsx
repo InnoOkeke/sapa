@@ -1,0 +1,541 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { ArrowDownUp, ExternalLink, Loader2, X } from "lucide-react";
+import { useCurrency } from "@/components/providers/CurrencyProvider";
+import { signAndSendBase64Transaction } from "@/lib/client-solana";
+import { formatFiat } from "@/lib/currencies";
+import type { MultiFiatRates, WalletHolding } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+const WSOL_MINT = "So11111111111111111111111111111111111111112";
+const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+
+export interface TradeAssetTarget {
+  mint: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  decimals: number;
+  priceUsd: number | null;
+  kindLabel: string;
+}
+
+interface SwapQuotePayload {
+  quote: {
+    inAmount: string;
+    outAmount: string;
+    priceImpactPct: string;
+  };
+  liquidity: {
+    warning: string | null;
+    isLowLiquidity: boolean;
+  };
+}
+
+function AssetTradeDialogInner({
+  asset,
+  initialSide,
+  heldHolding,
+  rates,
+  onClose,
+  onSuccess,
+}: {
+  asset: TradeAssetTarget;
+  initialSide: "buy" | "sell";
+  heldHolding: WalletHolding | null;
+  rates: MultiFiatRates | null;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
+  const { connection } = useConnection();
+  const { publicKey, connected, sendTransaction } = useWallet();
+  const { currency } = useCurrency();
+
+  const canSell = Boolean(heldHolding && heldHolding.uiAmount > 0);
+  const [side, setSide] = useState<"buy" | "sell">(
+    initialSide === "sell" && canSell ? "sell" : "buy"
+  );
+  const [railMint, setRailMint] = useState<string>(USDC_MINT);
+  const [amount, setAmount] = useState<string>(() => {
+    if (initialSide === "sell" && heldHolding && heldHolding.uiAmount > 0) {
+      return String(heldHolding.uiAmount);
+    }
+    return "25";
+  });
+  const [sellMaxRaw, setSellMaxRaw] = useState<string | null>(() =>
+    initialSide === "sell" && heldHolding && heldHolding.uiAmount > 0
+      ? heldHolding.rawAmount
+      : null
+  );
+
+  const [quote, setQuote] = useState<SwapQuotePayload | null>(null);
+  const [quoting, setQuoting] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [txSig, setTxSig] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const railDecimals = railMint === WSOL_MINT ? 9 : 6;
+  const railSymbol = railMint === WSOL_MINT ? "SOL" : "USDC";
+  const assetDecimals = heldHolding?.decimals ?? asset.decimals ?? 8;
+
+  const computeAmountRaw = useCallback((): string | null => {
+    if (side === "sell" && sellMaxRaw) {
+      return sellMaxRaw;
+    }
+    const val = Number(amount);
+    if (!Number.isFinite(val) || val <= 0) return null;
+    const dec = side === "buy" ? railDecimals : assetDecimals;
+    const raw = Math.floor(val * 10 ** dec);
+    if (!Number.isFinite(raw) || raw <= 0) return null;
+    if (side === "sell" && heldHolding?.rawAmount) {
+      const heldBig = BigInt(heldHolding.rawAmount);
+      const rawBig = BigInt(raw);
+      return (rawBig > heldBig ? heldBig : rawBig).toString();
+    }
+    return String(raw);
+  }, [amount, assetDecimals, heldHolding, railDecimals, sellMaxRaw, side]);
+
+  const fetchQuote = useCallback(async () => {
+    const amountRaw = computeAmountRaw();
+    if (!amountRaw || (side === "sell" && !canSell)) {
+      setQuote(null);
+      return;
+    }
+    setQuoting(true);
+    setError(null);
+    try {
+      const inputMint = side === "buy" ? railMint : asset.mint;
+      const outputMint = side === "buy" ? asset.mint : railMint;
+      const res = await fetch("/api/swap/quote", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          inputMint,
+          outputMint,
+          amountRaw,
+          swapMode: "ExactIn",
+          slippageBps: 100,
+        }),
+      });
+      const json = (await res.json()) as SwapQuotePayload & { error?: string };
+      if (!res.ok) throw new Error(json.error || "Quote failed.");
+      setQuote(json);
+    } catch (err) {
+      setQuote(null);
+      setError(err instanceof Error ? err.message : "Could not fetch swap quote.");
+    } finally {
+      setQuoting(false);
+    }
+  }, [asset.mint, canSell, computeAmountRaw, railMint, side]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void fetchQuote();
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [fetchQuote]);
+
+  const handleSubmit = async () => {
+    if (!connected || !publicKey || !quote) return;
+    setSubmitting(true);
+    setError(null);
+    setTxSig(null);
+    try {
+      const buildRes = await fetch("/api/swap/build", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mode: "jupiter_swap",
+          userPublicKey: publicKey.toBase58(),
+          quoteResponse: quote.quote,
+        }),
+      });
+      const buildJson = (await buildRes.json()) as {
+        transactionBase64?: string;
+        lastValidBlockHeight?: number;
+        error?: string;
+      };
+      if (!buildRes.ok || !buildJson.transactionBase64) {
+        throw new Error(buildJson.error || "Could not build transaction.");
+      }
+
+      const sig = await signAndSendBase64Transaction({
+        transactionBase64: buildJson.transactionBase64,
+        connection,
+        sendTransaction,
+        lastValidBlockHeight: buildJson.lastValidBlockHeight,
+      });
+      setTxSig(sig);
+      onSuccess();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Transaction failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const switchSide = (nextSide: "buy" | "sell") => {
+    if (nextSide === "sell" && !canSell) return;
+    setSide(nextSide);
+    setQuote(null);
+    setError(null);
+    setTxSig(null);
+    if (nextSide === "buy") {
+      setSellMaxRaw(null);
+      setAmount(railMint === WSOL_MINT ? "0.25" : "25");
+    } else if (heldHolding) {
+      setSellMaxRaw(heldHolding.rawAmount);
+      setAmount(String(heldHolding.uiAmount));
+    }
+  };
+
+  const fx = rates?.usdToFiat[currency] ?? 1;
+  const numAmount = Number(amount) || 0;
+  const inputUsd =
+    side === "buy"
+      ? railMint === WSOL_MINT
+        ? numAmount * (rates?.solUsd ?? 0)
+        : numAmount * (rates?.usdcUsd ?? 1)
+      : numAmount * (asset.priceUsd ?? heldHolding?.priceUsd ?? 0);
+
+  const outDecimals = side === "buy" ? assetDecimals : railDecimals;
+  const outSymbol = side === "buy" ? asset.symbol : railSymbol;
+  const outHuman = quote ? Number(quote.quote.outAmount) / 10 ** outDecimals : null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#181613]/45 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${side === "buy" ? "Buy" : "Sell"} ${asset.symbol}`}
+        className="sapa-card w-full max-w-md rounded-b-none rounded-t-3xl p-5 shadow-2xl sm:rounded-3xl sm:p-6"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            {asset.imageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={asset.imageUrl}
+                alt={asset.symbol}
+                className="h-11 w-11 shrink-0 rounded-full border border-[#E5DEC9] bg-[#F4EFE6] object-cover"
+              />
+            ) : (
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#EAE2D3] text-xs font-extrabold text-[#181613]">
+                {asset.symbol.slice(0, 3)}
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="font-display truncate text-lg font-extrabold text-[#181613]">
+                  {asset.symbol}
+                </h2>
+                <span className="rounded-full bg-[#E3F1E9] px-2 py-0.5 text-[10px] font-bold text-[#1B4332]">
+                  {asset.kindLabel}
+                </span>
+              </div>
+              <p className="truncate text-xs text-[#655F56]">{asset.name}</p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close trade dialog"
+            className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#E5DEC9] bg-[#F4EFE6] text-[#655F56] transition hover:text-[#181613]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Buy / Sell Segmented Toggle */}
+        {canSell && (
+          <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-full border border-[#E5DEC9] bg-[#F4EFE6] p-1">
+            <button
+              type="button"
+              onClick={() => switchSide("buy")}
+              className={cn(
+                "min-h-[38px] cursor-pointer rounded-full text-xs font-bold transition",
+                side === "buy"
+                  ? "bg-[#1B4332] text-[#FBF9F4] shadow-xs"
+                  : "text-[#655F56] hover:text-[#181613]"
+              )}
+            >
+              Buy {asset.symbol}
+            </button>
+            <button
+              type="button"
+              onClick={() => switchSide("sell")}
+              className={cn(
+                "min-h-[38px] cursor-pointer rounded-full text-xs font-bold transition",
+                side === "sell"
+                  ? "bg-[#C84B31] text-[#FBF9F4] shadow-xs"
+                  : "text-[#655F56] hover:text-[#181613]"
+              )}
+            >
+              Sell {asset.symbol}
+            </button>
+          </div>
+        )}
+
+        <div className="mt-4 space-y-3">
+          {/* Pay / Sell Input Box */}
+          <div className="rounded-2xl border border-[#E5DEC9] bg-[#F4EFE6] p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[#655F56]">
+                {side === "buy" ? "You Pay" : "You Sell"}
+              </span>
+
+              {side === "buy" ? (
+                <div className="inline-flex rounded-full bg-[#EAE2D3] p-0.5 text-[11px] font-bold">
+                  {[
+                    [USDC_MINT, "USDC"],
+                    [WSOL_MINT, "SOL"],
+                  ].map(([mint, label]) => (
+                    <button
+                      key={mint}
+                      type="button"
+                      onClick={() => {
+                        setRailMint(mint);
+                        setAmount(mint === WSOL_MINT ? "0.25" : "25");
+                      }}
+                      className={cn(
+                        "cursor-pointer rounded-full px-3 py-1 transition",
+                        railMint === mint
+                          ? "bg-[#1B4332] text-[#FBF9F4]"
+                          : "text-[#655F56]"
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                heldHolding && (
+                  <span className="font-mono-num text-[11px] font-semibold text-[#655F56]">
+                    Balance:{" "}
+                    {heldHolding.uiAmount.toLocaleString("en-US", {
+                      maximumFractionDigits: 5,
+                    })}{" "}
+                    {asset.symbol}
+                  </span>
+                )
+              )}
+            </div>
+
+            <div className="mt-2.5 flex items-center gap-2">
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={amount}
+                onChange={(e) => {
+                  setSellMaxRaw(null);
+                  setAmount(e.target.value);
+                }}
+                className="sapa-input font-mono-num w-full bg-[#FBF9F4] px-3.5 py-2 text-base font-extrabold"
+              />
+              <span className="font-mono-num shrink-0 text-xs font-bold text-[#181613]">
+                {side === "buy" ? railSymbol : asset.symbol}
+              </span>
+            </div>
+
+            {inputUsd > 0 && (
+              <p className="font-mono-num mt-1.5 text-[11px] text-[#655F56]">
+                ≈ {formatFiat(inputUsd * fx, currency)}
+              </p>
+            )}
+
+            {/* Presets */}
+            {side === "buy" ? (
+              <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                {(railMint === WSOL_MINT ? ["0.1", "0.5", "1"] : ["10", "25", "100"]).map(
+                  (preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setAmount(preset)}
+                      className={cn(
+                        "font-mono-num cursor-pointer rounded-full border py-1.5 text-[11px] font-bold transition",
+                        amount === preset
+                          ? "border-[#1B4332] bg-[#E3F1E9] text-[#1B4332]"
+                          : "border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] hover:text-[#181613]"
+                      )}
+                    >
+                      {railSymbol === "USDC" ? `$${preset}` : `${preset} SOL`}
+                    </button>
+                  )
+                )}
+              </div>
+            ) : (
+              heldHolding && (
+                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      ["25%", 0.25, false],
+                      ["50%", 0.5, false],
+                      ["Max", 1, true],
+                    ] as const
+                  ).map(([label, ratio, isMax]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => {
+                        if (isMax) {
+                          setSellMaxRaw(heldHolding.rawAmount);
+                          setAmount(String(heldHolding.uiAmount));
+                        } else {
+                          setSellMaxRaw(null);
+                          setAmount(
+                            Number((heldHolding.uiAmount * ratio).toFixed(6)).toString()
+                          );
+                        }
+                      }}
+                      className="font-mono-num cursor-pointer rounded-full border border-[#E5DEC9] bg-[#FBF9F4] py-1.5 text-[11px] font-bold text-[#181613] transition hover:border-[#1B4332]"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )
+            )}
+          </div>
+
+          {/* Receive Box */}
+          <div className="rounded-2xl border border-[#E5DEC9] bg-[#FBF9F4] p-3.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wide text-[#655F56]">
+              <span>You Receive</span>
+              {side === "sell" ? (
+                <div className="inline-flex rounded-full bg-[#EAE2D3] p-0.5 text-[11px] font-bold normal-case">
+                  {[
+                    [USDC_MINT, "USDC"],
+                    [WSOL_MINT, "SOL"],
+                  ].map(([mint, label]) => (
+                    <button
+                      key={mint}
+                      type="button"
+                      onClick={() => setRailMint(mint)}
+                      className={cn(
+                        "cursor-pointer rounded-full px-2.5 py-0.5 transition",
+                        railMint === mint
+                          ? "bg-[#1B4332] text-[#FBF9F4]"
+                          : "text-[#655F56]"
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                quoting && (
+                  <span className="inline-flex items-center gap-1 normal-case text-[#1B4332]">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Quoting...
+                  </span>
+                )
+              )}
+            </div>
+
+            <div className="mt-1.5 flex items-center justify-between gap-2">
+              <p className="font-display font-mono-num text-xl font-extrabold text-[#1B4332]">
+                {outHuman !== null
+                  ? `${outHuman.toLocaleString("en-US", {
+                      maximumFractionDigits: 6,
+                    })} ${outSymbol}`
+                  : "—"}
+              </p>
+              {quoting && side === "sell" && (
+                <Loader2 className="h-4 w-4 animate-spin text-[#1B4332]" />
+              )}
+            </div>
+
+            {quote && (
+              <div className="mt-2 flex items-center justify-between border-t border-[#E5DEC9]/70 pt-2 text-[11px] text-[#655F56]">
+                <span>Price impact</span>
+                <span className="font-mono-num font-bold text-[#181613]">
+                  {Number(quote.quote.priceImpactPct || 0).toFixed(2)}%
+                </span>
+              </div>
+            )}
+          </div>
+
+          {quote?.liquidity.warning && (
+            <p className="rounded-2xl bg-[#F8ECD6] px-3.5 py-2.5 text-xs font-medium text-[#9A5B13]">
+              {quote.liquidity.warning}
+            </p>
+          )}
+
+          {error && (
+            <p className="rounded-2xl bg-[#F7E2E0] px-3.5 py-2.5 text-xs text-[#A62626]">
+              {error}
+            </p>
+          )}
+
+          {txSig && (
+            <a
+              href={`https://solscan.io/tx/${txSig}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-1.5 rounded-2xl bg-[#E3F1E9] px-4 py-3 text-xs font-bold text-[#156141]"
+            >
+              Confirmed on Solscan
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
+
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={!connected || submitting || quoting || !quote}
+            className={cn(
+              "w-full px-5 py-3 text-sm disabled:opacity-50",
+              side === "sell"
+                ? "inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-full bg-[#C84B31] font-semibold text-[#FBF9F4] transition hover:bg-[#AE3F28]"
+                : "sapa-btn-primary"
+            )}
+          >
+            <ArrowDownUp className="h-4 w-4" />
+            {!connected
+              ? "Connect Wallet to Swap"
+              : submitting
+              ? "Confirming on Solana..."
+              : side === "buy"
+              ? `Buy ${asset.symbol}`
+              : `Sell ${asset.symbol} for ${railSymbol}`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Direct Jupiter Mainnet Buy & conditional Sell modal for CoinGecko-verified Stocks & Commodities.
+ */
+export function AssetTradeModal(props: {
+  asset: TradeAssetTarget | null;
+  initialSide: "buy" | "sell";
+  heldHolding: WalletHolding | null;
+  rates: MultiFiatRates | null;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
+  if (!props.asset) return null;
+  return (
+    <AssetTradeDialogInner
+      key={`${props.asset.mint}-${props.initialSide}`}
+      asset={props.asset}
+      initialSide={props.initialSide}
+      heldHolding={props.heldHolding}
+      rates={props.rates}
+      onClose={props.onClose}
+      onSuccess={props.onSuccess}
+    />
+  );
+}

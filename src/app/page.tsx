@@ -1,7 +1,6 @@
 import Link from "next/link";
 import {
   ArrowRight,
-  ReceiptText,
   Send,
   ShieldCheck,
   Sparkles,
@@ -14,39 +13,39 @@ import { CoinGeckoBadge, SapaMarkIcon, SapaWordmark } from "@/components/icons/s
 const FEATURES = [
   {
     href: "/pocket",
-    badge: "Pocket & Digest",
+    badge: "Pocket & News",
     title: "Your Solana money in plain English",
     description:
-      "Connect your Mainnet wallet to see crypto and live tokenized stocks priced in your local currency, paired with a clear weekly PnL note.",
+      "Connect your Mainnet wallet to see crypto, stocks, and commodities priced in your local currency — plus your weekly PnL note and live CoinGecko news.",
     icon: Wallet,
     tone: "bg-[#E3F1E9] text-[#1B4332]",
   },
   {
+    href: "/markets",
+    badge: "Live Markets",
+    title: "Tokens, US stocks, ETFs & commodities",
+    description:
+      "Track trending Solana pools across 24h/6h/1h/5m, save favorites to your Watchlist, and buy or sell verified US stocks and tokenized gold directly.",
+    icon: TrendingUp,
+    tone: "bg-[#EAE2D3] text-[#181613]",
+  },
+  {
+    href: "/guard",
+    badge: "SAPA Swap",
+    title: "Shield-checked swaps for new SPL tokens",
+    description:
+      "Before aping into newly listed Solana tokens, run SAPA Shield (mint/freeze risk, top holders, pool depth, trade flow) to unlock SAPA Swap.",
+    icon: ShieldCheck,
+    tone: "bg-[#E3F1E9] text-[#1B4332]",
+  },
+  {
     href: "/pay",
-    badge: "Pay With Any Token",
+    badge: "Get Paid",
     title: "Local-fiat invoices & Solana Blinks",
     description:
       "Bill clients in NGN, EUR, GBP, or USD. They pay with any liquid Solana token via QR or Blink, and you settle cleanly in USDC.",
     icon: Send,
     tone: "bg-[#F4C95D]/40 text-[#181613]",
-  },
-  {
-    href: "/guard",
-    badge: "SAPA Swap & Stocks",
-    title: "Shield-checked swaps & real Solana stocks",
-    description:
-      "Every token runs through SAPA Shield (mint/freeze risk, holders, pool depth) before unlocking SAPA Swap — plus live Solana tokenized stocks.",
-    icon: ShieldCheck,
-    tone: "bg-[#E3F1E9] text-[#1B4332]",
-  },
-  {
-    href: "/tax",
-    badge: "Receipts & Tax",
-    title: "Timestamped income & gains reports",
-    description:
-      "Every swap and settled invoice is priced at its exact timestamp in your home currency, ready to export for tax filing.",
-    icon: ReceiptText,
-    tone: "bg-[#EAE2D3] text-[#181613]",
   },
 ] as const;
 
@@ -59,21 +58,21 @@ const WORKFLOW_STEPS = [
   },
   {
     step: "02",
-    title: "Verify before you swap",
-    detail: "Plain-English CoinGecko checks on mint, freeze, holders, and depth.",
-    icon: ShieldCheck,
-  },
-  {
-    step: "03",
-    title: "Save in live US stocks",
-    detail: "Compare Solana tokenized stock prices against real reference assets.",
+    title: "Track live markets & news",
+    detail: "Follow trending Solana tokens, market headlines, and your Watchlist.",
     icon: TrendingUp,
   },
   {
+    step: "03",
+    title: "Buy US stocks & gold directly",
+    detail: "Swap into CoinGecko-verified equities, ETFs, and commodities cleanly.",
+    icon: Sparkles,
+  },
+  {
     step: "04",
-    title: "Export clean receipts",
-    detail: "Download CSV or print timestamped income and DEX trade summaries.",
-    icon: ReceiptText,
+    title: "Verify new tokens first",
+    detail: "Plain-English CoinGecko checks gate SAPA Swap for newly listed SPL mints.",
+    icon: ShieldCheck,
   },
 ] as const;
 
@@ -90,14 +89,14 @@ export default function LandingPage() {
             <Link href="/pocket" className="transition hover:text-[#181613]">
               Pocket
             </Link>
-            <Link href="/pay" className="transition hover:text-[#181613]">
-              Get Paid
+            <Link href="/markets" className="transition hover:text-[#181613]">
+              Markets
             </Link>
             <Link href="/guard" className="transition hover:text-[#181613]">
               SAPA Swap
             </Link>
-            <Link href="/tax" className="transition hover:text-[#181613]">
-              Tax
+            <Link href="/pay" className="transition hover:text-[#181613]">
+              Get Paid
             </Link>
           </nav>
 
@@ -138,8 +137,8 @@ export default function LandingPage() {
 
               <p className="mt-5 max-w-xl text-base leading-relaxed text-[#655F56] sm:text-lg">
                 SAPA is the everyday Solana money companion for global freelancers — bill
-                clients in your local currency, verify tokens before swapping, hold live
-                tokenized US stocks, and export timestamped receipts.
+                clients in your local currency, buy US stocks and gold directly, and run
+                Shield checks before swapping new SPL tokens.
               </p>
 
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
@@ -157,11 +156,11 @@ export default function LandingPage() {
                   Create Fiat Invoice
                 </Link>
                 <Link
-                  href="/guard?tab=stocks"
+                  href="/markets"
                   className="sapa-btn-accent px-5 py-3.5 text-sm"
                 >
                   <Sparkles className="h-4 w-4" />
-                  Live Stocks
+                  Explore Markets
                 </Link>
               </div>
             </div>

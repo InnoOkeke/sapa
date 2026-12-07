@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
@@ -9,13 +10,11 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
-  Copy,
   ExternalLink,
   Loader2,
   Lock,
   Search,
   ShieldAlert,
-  ShieldCheck,
   TrendingUp,
   Unlock,
   Zap,
@@ -23,8 +22,8 @@ import {
 import { AppShell } from "@/components/layout/AppShell";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
 import { signAndSendBase64Transaction } from "@/lib/client-solana";
-import { formatCompactUsd, formatFiat } from "@/lib/currencies";
-import type { MultiFiatRates, TokenShieldReport, TokenizedStockItem } from "@/lib/types";
+import { formatCompactUsd, formatTokenPrice } from "@/lib/currencies";
+import type { MultiFiatRates, TokenShieldReport } from "@/lib/types";
 import { cn, shortenAddress } from "@/lib/utils";
 
 const WSOL_MINT = "So11111111111111111111111111111111111111112";
@@ -394,10 +393,8 @@ function GuardInner() {
   const searchParams = useSearchParams();
   const { currency } = useCurrency();
 
-  const initialTab = searchParams.get("tab") === "stocks" ? "stocks" : "shield";
   const initialMint = searchParams.get("mint") || "";
 
-  const [tab, setTab] = useState<"shield" | "stocks">(initialTab);
   const [rates, setRates] = useState<MultiFiatRates | null>(null);
 
   // Shield + Swap state
@@ -408,13 +405,6 @@ function GuardInner() {
   const [auditing, setAuditing] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [copiedBlink, setCopiedBlink] = useState(false);
-
-  // Live Stocks state
-  const [stocks, setStocks] = useState<TokenizedStockItem[]>([]);
-  const [stocksFilter, setStocksFilter] = useState("");
-  const [loadingStocks, setLoadingStocks] = useState(false);
-  const [stocksError, setStocksError] = useState<string | null>(null);
-  const [copiedMint, setCopiedMint] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/rates", { cache: "no-store" })
@@ -459,39 +449,6 @@ function GuardInner() {
     };
   }, [initialMint, runAudit]);
 
-  const loadStocks = useCallback(async () => {
-    setLoadingStocks(true);
-    setStocksError(null);
-    try {
-      const res = await fetch("/api/stocks", { cache: "no-store" });
-      const json = (await res.json()) as {
-        stocks?: TokenizedStockItem[];
-        error?: string;
-      };
-      if (!res.ok || !json.stocks) {
-        throw new Error(json.error || "Failed to load Solana tokenized stocks.");
-      }
-      setStocks(json.stocks);
-    } catch (err) {
-      setStocksError(err instanceof Error ? err.message : "Failed to load stocks.");
-    } finally {
-      setLoadingStocks(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (tab !== "stocks" || stocks.length > 0 || loadingStocks) return;
-    let cancelled = false;
-    Promise.resolve().then(() => {
-      if (!cancelled) {
-        void loadStocks();
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [tab, stocks.length, loadingStocks, loadStocks]);
-
   const handleShieldSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = queryInput.trim();
@@ -524,79 +481,16 @@ function GuardInner() {
     }
   };
 
-  const handleShieldAndSwapStock = (mint: string) => {
-    setTab("shield");
-    setQueryInput(mint);
-    void runAudit(mint);
-    if (typeof window !== "undefined") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }
-  };
-
   const fx = rates?.usdToFiat[currency] ?? 1;
-  const toFiat = (usd: number) => formatFiat(usd * fx, currency);
-
-  const filteredStocks = stocks.filter((s) => {
-    const q = stocksFilter.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      s.name.toLowerCase().includes(q) ||
-      s.symbol.toLowerCase().includes(q) ||
-      s.referenceSymbol.toLowerCase().includes(q) ||
-      s.issuer.toLowerCase().includes(q)
-    );
-  });
+  const toFiat = (usd: number) => formatTokenPrice(usd * fx, currency);
 
   return (
     <AppShell
       title="SAPA Swap"
-      subtitle="Run a live SAPA Shield check before every swap, or browse live Solana tokenized stocks."
+      subtitle="Shield-gated Solana token swaps: verify mint authority, freeze risk, holders, and pool depth before aping into new SPL tokens."
     >
       <div className="space-y-5">
-        {/* Segmented Control */}
-        <div className="grid w-full grid-cols-2 gap-1.5 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] p-1.5 shadow-sm sm:max-w-md">
-          <button
-            type="button"
-            onClick={() => setTab("shield")}
-            className={cn(
-              "inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-full text-xs font-bold transition",
-              tab === "shield"
-                ? "bg-[#1B4332] text-[#FBF9F4] shadow-sm"
-                : "text-[#655F56] hover:text-[#181613]"
-            )}
-          >
-            <ShieldCheck className="h-4 w-4" />
-            <span>SAPA Swap</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("stocks")}
-            className={cn(
-              "inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-full text-xs font-bold transition",
-              tab === "stocks"
-                ? "bg-[#1B4332] text-[#FBF9F4] shadow-sm"
-                : "text-[#655F56] hover:text-[#181613]"
-            )}
-          >
-            <TrendingUp className="h-4 w-4" />
-            <span>Live Stocks</span>
-            {stocks.length > 0 && (
-              <span
-                className={cn(
-                  "font-mono-num rounded-full px-1.5 py-0.5 text-[10px]",
-                  tab === "stocks"
-                    ? "bg-[#FBF9F4]/20 text-[#FBF9F4]"
-                    : "bg-[#EAE2D3] text-[#181613]"
-                )}
-              >
-                {stocks.length}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {tab === "shield" ? (
-          <div className="space-y-5">
+        <div className="space-y-5">
             {/* 2-Step Gate Indicator */}
             <div className="flex items-center gap-2 text-xs font-bold">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1B4332] px-3 py-1.5 text-[#FBF9F4]">
@@ -704,21 +598,20 @@ function GuardInner() {
               <div className="sapa-card-soft flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center">
                 <div>
                   <p className="font-display text-base font-bold text-[#181613]">
-                    Want to save in tokenized US stocks instead?
+                    Want CoinGecko-verified US stocks or commodities instead?
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-[#655F56]">
-                    Browse live Solana stocks compared against their real-world price, then
-                    run SAPA Shield &amp; Swap in one tap.
+                    Browse trending tokens, US equities, ETFs, and tokenized gold/silver with
+                    direct Buy &amp; Sell in Markets — no Shield check needed for RWAs.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setTab("stocks")}
+                <Link
+                  href="/markets?tab=stocks"
                   className="sapa-btn-secondary w-full shrink-0 px-4 py-2.5 text-xs sm:w-auto"
                 >
                   <TrendingUp className="h-3.5 w-3.5 text-[#1B4332]" />
-                  Browse Live Stocks
-                </button>
+                  Open Markets
+                </Link>
               </div>
             )}
 
@@ -864,191 +757,7 @@ function GuardInner() {
                 </div>
               </section>
             )}
-          </div>
-        ) : (
-          /* Mobile-Polished Live Solana Tokenized Stocks */
-          <section className="space-y-4">
-            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="sapa-input flex flex-1 items-center gap-2 bg-[#FBF9F4] px-3.5">
-                <Search className="h-4 w-4 shrink-0 text-[#655F56]" />
-                <input
-                  type="text"
-                  value={stocksFilter}
-                  onChange={(e) => setStocksFilter(e.target.value)}
-                  placeholder="Search live Solana stocks (NVDA, AAPL, TSLA, xStocks, Ondo)..."
-                  className="flex-1 bg-transparent py-2.5 text-xs text-[#181613] outline-none"
-                />
-              </div>
-              {stocks.length > 0 && (
-                <span className="sapa-pill shrink-0 self-start sm:self-auto">
-                  {filteredStocks.length} live on Solana
-                </span>
-              )}
-            </div>
-
-            {stocksError && (
-              <div className="rounded-2xl bg-[#F7E2E0] p-4 text-xs text-[#A62626]">
-                {stocksError}
-              </div>
-            )}
-
-            {loadingStocks ? (
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="sapa-card-soft h-44 animate-pulse" />
-                <div className="sapa-card-soft h-44 animate-pulse" />
-                <div className="sapa-card-soft h-44 animate-pulse" />
-                <div className="sapa-card-soft h-44 animate-pulse" />
-              </div>
-            ) : filteredStocks.length === 0 ? (
-              <div className="sapa-card-soft p-6 text-center text-xs text-[#655F56]">
-                No live Solana tokenized stocks matched &ldquo;{stocksFilter}&rdquo;.
-              </div>
-            ) : (
-              <div className="grid gap-4 md:grid-cols-2">
-                {filteredStocks.map((stock) => {
-                  const spreadFair =
-                    stock.spreadPct !== null && Math.abs(stock.spreadPct) <= 1.5;
-
-                  return (
-                    <article
-                      key={stock.id}
-                      className="sapa-card flex flex-col justify-between gap-4 p-4 sm:p-5"
-                    >
-                      {/* Header: Logo + Full Name + Price */}
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          {stock.imageUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={stock.imageUrl}
-                              alt={stock.symbol}
-                              className="h-11 w-11 shrink-0 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#EAE2D3] text-xs font-extrabold text-[#181613]">
-                              {stock.referenceSymbol}
-                            </div>
-                          )}
-
-                          <div className="min-w-0">
-                            <h3 className="font-display text-base font-bold leading-snug text-[#181613]">
-                              {stock.name}
-                            </h3>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono-num rounded-full bg-[#EAE2D3] px-2 py-0.5 text-[10px] font-bold text-[#181613]">
-                                {stock.symbol}
-                              </span>
-                              <span className="text-[11px] font-medium text-[#655F56]">
-                                {stock.issuer}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="shrink-0 text-right">
-                          <p className="font-mono-num text-lg font-extrabold text-[#181613]">
-                            {stock.onchainPriceUsd !== null
-                              ? toFiat(stock.onchainPriceUsd)
-                              : "—"}
-                          </p>
-                          {stock.priceChange24hPct !== null && (
-                            <p
-                              className={cn(
-                                "font-mono-num text-[11px] font-bold",
-                                stock.priceChange24hPct >= 0
-                                  ? "text-[#156141]"
-                                  : "text-[#A62626]"
-                              )}
-                            >
-                              {stock.priceChange24hPct >= 0 ? "+" : ""}
-                              {stock.priceChange24hPct.toFixed(2)}% 24h
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Clean 2-Tile Mobile Metrics */}
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div className="rounded-2xl bg-[#F4EFE6] p-3">
-                          <p className="text-[10px] font-bold uppercase tracking-wide text-[#655F56]">
-                            vs {stock.referenceSymbol} Ref
-                          </p>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            {stock.spreadPct !== null ? (
-                              <span
-                                className={cn(
-                                  "font-mono-num rounded-full px-2 py-0.5 text-[11px] font-bold",
-                                  spreadFair
-                                    ? "bg-[#E3F1E9] text-[#156141]"
-                                    : "bg-[#F8ECD6] text-[#9A5B13]"
-                                )}
-                              >
-                                {stock.spreadPct >= 0 ? "+" : ""}
-                                {stock.spreadPct.toFixed(2)}%
-                              </span>
-                            ) : (
-                              <span className="text-xs text-[#655F56]">—</span>
-                            )}
-                          </div>
-                          {stock.referencePriceUsd !== null && (
-                            <p className="font-mono-num mt-1 text-[11px] text-[#655F56]">
-                              Ref {toFiat(stock.referencePriceUsd)}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="rounded-2xl bg-[#F4EFE6] p-3">
-                          <p className="text-[10px] font-bold uppercase tracking-wide text-[#655F56]">
-                            Solana Liquidity
-                          </p>
-                          <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
-                            {stock.solanaLiquidityUsd !== null
-                              ? formatCompactUsd(stock.solanaLiquidityUsd)
-                              : "No pool"}
-                          </p>
-                          {stock.solanaVolume24hUsd !== null && (
-                            <p className="font-mono-num mt-0.5 text-[11px] text-[#655F56]">
-                              24h Vol {formatCompactUsd(stock.solanaVolume24hUsd)}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Clean Action Footer (Always Shield-First) */}
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleShieldAndSwapStock(stock.solanaMint)}
-                          className="sapa-btn-primary flex-1 px-4 py-2.5 text-xs"
-                        >
-                          <ShieldCheck className="h-4 w-4" />
-                          Shield Check &amp; SAPA Swap
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await navigator.clipboard.writeText(stock.solanaMint);
-                            setCopiedMint(stock.solanaMint);
-                            setTimeout(() => setCopiedMint(null), 1500);
-                          }}
-                          title={`Copy mint ${stock.solanaMint}`}
-                          className="sapa-btn-secondary h-11 w-11 shrink-0 p-0"
-                          aria-label={`Copy ${stock.symbol} Solana mint`}
-                        >
-                          {copiedMint === stock.solanaMint ? (
-                            <Check className="h-4 w-4 text-[#156141]" />
-                          ) : (
-                            <Copy className="h-4 w-4 text-[#655F56]" />
-                          )}
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        )}
+        </div>
       </div>
     </AppShell>
   );

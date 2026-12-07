@@ -6,9 +6,9 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import {
   AlertCircle,
   ArrowUpRight,
-  ReceiptText,
+  ExternalLink,
+  Newspaper,
   RefreshCw,
-  Search,
   Send,
   ShieldCheck,
   Sparkles,
@@ -18,8 +18,8 @@ import {
 import { AppShell } from "@/components/layout/AppShell";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
 import { formatFiat } from "@/lib/currencies";
-import type { MultiFiatRates, WalletSummaryResponse } from "@/lib/types";
-import { cn, shortenAddress } from "@/lib/utils";
+import type { MultiFiatRates, NewsArticle, WalletSummaryResponse } from "@/lib/types";
+import { cn, formatCompactAge, shortenAddress } from "@/lib/utils";
 
 type HoldingFilter = "all" | "stock" | "crypto";
 
@@ -27,17 +27,15 @@ export default function PocketPage() {
   const { publicKey, connected } = useWallet();
   const { currency } = useCurrency();
 
-  const [inspectedAddress, setInspectedAddress] = useState("");
-  const [addressDraft, setAddressDraft] = useState("");
   const [filter, setFilter] = useState<HoldingFilter>("all");
-
   const [rates, setRates] = useState<MultiFiatRates | null>(null);
   const [summary, setSummary] = useState<WalletSummaryResponse | null>(null);
+  const [news, setNews] = useState<NewsArticle[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingNews, setLoadingNews] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const activeAddress =
-    inspectedAddress.trim() || (connected && publicKey ? publicKey.toBase58() : "");
+  const activeAddress = connected && publicKey ? publicKey.toBase58() : "";
 
   const loadData = useCallback(async (targetAddress: string) => {
     setLoading(true);
@@ -84,6 +82,24 @@ export default function PocketPage() {
     };
   }, [activeAddress, loadData]);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/news?perPage=6", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { articles?: NewsArticle[] } | null) => {
+        if (!cancelled && data?.articles) {
+          setNews(data.articles);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingNews(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const fx = rates?.usdToFiat[currency] ?? 1;
   const toFiat = (usd: number) => formatFiat(usd * fx, currency);
 
@@ -93,51 +109,12 @@ export default function PocketPage() {
     return true;
   });
 
-  const handleInspectSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setInspectedAddress(addressDraft.trim());
-  };
-
   return (
     <AppShell
       title="Your Pocket"
-      subtitle={`Live Solana Mainnet balances, tokenized stocks, and weekly plain-English digest in ${currency}.`}
+      subtitle={`Live Solana Mainnet balances, weekly plain-English digest, and market news in ${currency}.`}
     >
-      <div className="space-y-5">
-        {/* Read-only wallet lookup bar */}
-        <form
-          onSubmit={handleInspectSubmit}
-          className="sapa-card-soft flex flex-col gap-2 p-2.5 sm:flex-row sm:items-center"
-        >
-          <div className="flex flex-1 items-center gap-2 px-2">
-            <Search className="h-4 w-4 shrink-0 text-[#655F56]" />
-            <input
-              type="text"
-              value={addressDraft}
-              onChange={(e) => setAddressDraft(e.target.value)}
-              placeholder="Paste any Solana wallet address to inspect live..."
-              className="font-mono-num min-w-0 flex-1 bg-transparent py-2 text-xs text-[#181613] placeholder:text-[#655F56]/70 outline-none"
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            {inspectedAddress && (
-              <button
-                type="button"
-                onClick={() => {
-                  setInspectedAddress("");
-                  setAddressDraft("");
-                }}
-                className="sapa-btn-secondary px-4 py-2 text-xs"
-              >
-                Reset
-              </button>
-            )}
-            <button type="submit" className="sapa-btn-primary w-full px-5 py-2 text-xs sm:w-auto">
-              Inspect Wallet
-            </button>
-          </div>
-        </form>
-
+      <div className="space-y-6">
         {error && (
           <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#A62626]/30 bg-[#F7E2E0] p-4 text-xs text-[#A62626]">
             <AlertCircle className="h-4 w-4 shrink-0" />
@@ -173,9 +150,8 @@ export default function PocketPage() {
                 Connect your Solana wallet
               </h2>
               <p className="mt-2 max-w-lg text-sm leading-relaxed text-[#655F56]">
-                Tap Connect above to view your real Mainnet SOL, SPL, Token-2022 stocks,
-                and weekly PnL in {currency} — or paste any public Solana wallet address
-                above to inspect it live.
+                Tap Connect Wallet above to see your real Mainnet SOL, SPL tokens,
+                tokenized stocks, commodities, and weekly PnL in {currency}.
               </p>
             </section>
 
@@ -185,18 +161,18 @@ export default function PocketPage() {
                   Quick Shortcuts
                 </p>
                 <p className="mt-1 text-sm text-[#655F56]">
-                  Jump straight into invoicing, token safety checks, or live Solana
-                  tokenized stocks while browsing.
+                  Explore live Solana tokens, US stocks &amp; commodities, create a local
+                  fiat invoice, or check a new SPL token.
                 </p>
               </div>
               <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
-                <Link href="/pay" className="sapa-btn-primary px-4 py-2.5 text-xs">
-                  <Send className="h-3.5 w-3.5" />
-                  Create Local-Fiat Invoice
+                <Link href="/markets" className="sapa-btn-primary px-4 py-2.5 text-xs">
+                  <TrendingUp className="h-3.5 w-3.5" />
+                  Explore Markets
                 </Link>
-                <Link href="/guard?tab=stocks" className="sapa-btn-secondary px-4 py-2.5 text-xs">
-                  <TrendingUp className="h-3.5 w-3.5 text-[#1B4332]" />
-                  Browse Live Solana Stocks
+                <Link href="/pay" className="sapa-btn-secondary px-4 py-2.5 text-xs">
+                  <Send className="h-3.5 w-3.5 text-[#1B4332]" />
+                  Create Local-Fiat Invoice
                 </Link>
               </div>
             </section>
@@ -210,7 +186,6 @@ export default function PocketPage() {
                   <span className="sapa-pill">
                     <Wallet className="h-3.5 w-3.5 text-[#1B4332]" />
                     {shortenAddress(activeAddress, 5)}
-                    {inspectedAddress ? " (Read-only)" : ""}
                   </span>
                   <button
                     type="button"
@@ -268,7 +243,7 @@ export default function PocketPage() {
                     {(
                       [
                         ["all", "All"],
-                        ["stock", "Stocks"],
+                        ["stock", "Stocks & RWAs"],
                         ["crypto", "Crypto"],
                       ] as const
                     ).map(([key, label]) => (
@@ -294,20 +269,20 @@ export default function PocketPage() {
                 ) : filteredHoldings.length === 0 ? (
                   <div className="sapa-card-soft p-6 text-center">
                     <p className="text-sm font-semibold text-[#181613]">
-                      No {filter === "stock" ? "tokenized stocks" : "holdings"} found
+                      No {filter === "stock" ? "stocks or commodities" : "holdings"} found
                     </p>
                     <p className="mt-1 text-xs text-[#655F56]">
                       {filter === "stock"
-                        ? "Browse live Solana tokenized stocks in SAPA Swap to park earnings."
+                        ? "Browse live Solana US stocks, ETFs, and commodities in Markets."
                         : "This wallet has zero non-zero Mainnet balances in this category."}
                     </p>
                     {filter === "stock" && (
                       <Link
-                        href="/guard?tab=stocks"
+                        href="/markets?tab=stocks"
                         className="sapa-btn-primary mt-4 px-5 py-2.5 text-xs"
                       >
                         <TrendingUp className="h-3.5 w-3.5" />
-                        Browse Live Solana Stocks
+                        Browse Stocks &amp; RWAs
                       </Link>
                     )}
                   </div>
@@ -333,15 +308,19 @@ export default function PocketPage() {
                           )}
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <p className="truncate font-bold text-sm text-[#181613]">{h.symbol}</p>
+                              <p className="truncate font-bold text-sm text-[#181613]">
+                                {h.symbol}
+                              </p>
                               {h.category === "stock" && (
                                 <span className="rounded-full bg-[#E3F1E9] px-2 py-0.5 text-[10px] font-bold text-[#1B4332]">
-                                  Stock
+                                  RWA
                                 </span>
                               )}
                             </div>
                             <p className="font-mono-num truncate text-xs text-[#655F56]">
-                              {h.uiAmount.toLocaleString("en-US", { maximumFractionDigits: 5 })}{" "}
+                              {h.uiAmount.toLocaleString("en-US", {
+                                maximumFractionDigits: 5,
+                              })}{" "}
                               {h.symbol}
                             </p>
                           </div>
@@ -365,11 +344,23 @@ export default function PocketPage() {
                             )}
                           </div>
                           <Link
-                            href={`/guard?mint=${encodeURIComponent(h.mint)}`}
-                            title="Run SAPA Shield check"
+                            href={
+                              h.category === "stock"
+                                ? "/markets?tab=stocks"
+                                : `/guard?mint=${encodeURIComponent(h.mint)}`
+                            }
+                            title={
+                              h.category === "stock"
+                                ? "Trade in Markets"
+                                : "Run SAPA Shield check"
+                            }
                             className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E5DEC9] bg-[#F4EFE6] text-[#1B4332] transition hover:border-[#1B4332]/40 hover:bg-[#E3F1E9]"
                           >
-                            <ShieldCheck className="h-4 w-4" />
+                            {h.category === "stock" ? (
+                              <TrendingUp className="h-4 w-4" />
+                            ) : (
+                              <ShieldCheck className="h-4 w-4" />
+                            )}
                           </Link>
                         </div>
                       </div>
@@ -435,10 +426,10 @@ export default function PocketPage() {
                       Recent Onchain Trades
                     </h2>
                     <Link
-                      href="/tax"
+                      href="/markets"
                       className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4332] hover:underline"
                     >
-                      Tax &amp; Receipts
+                      Markets
                       <ArrowUpRight className="h-3.5 w-3.5" />
                     </Link>
                   </div>
@@ -471,14 +462,77 @@ export default function PocketPage() {
                   <Send className="h-3.5 w-3.5" />
                   Create Invoice
                 </Link>
-                <Link href="/tax" className="sapa-btn-secondary px-4 py-2.5 text-xs">
-                  <ReceiptText className="h-3.5 w-3.5 text-[#1B4332]" />
-                  Export Tax
+                <Link href="/markets" className="sapa-btn-secondary px-4 py-2.5 text-xs">
+                  <TrendingUp className="h-3.5 w-3.5 text-[#1B4332]" />
+                  Open Markets
                 </Link>
               </section>
             </div>
           </div>
         )}
+
+        {/* Live CoinGecko Market News */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Newspaper className="h-4 w-4 text-[#1B4332]" />
+              <h2 className="font-display text-lg font-bold text-[#181613]">
+                Live Market News
+              </h2>
+            </div>
+            <span className="text-[11px] font-semibold text-[#655F56]">
+              Via CoinGecko News
+            </span>
+          </div>
+
+          {loadingNews ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="sapa-card-soft h-24 animate-pulse" />
+              <div className="sapa-card-soft h-24 animate-pulse" />
+            </div>
+          ) : news.length === 0 ? (
+            <div className="sapa-card-soft p-5 text-xs text-[#655F56]">
+              Market headlines are temporarily unavailable.
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {news.map((item) => (
+                <a
+                  key={item.id}
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="sapa-card-soft group flex items-start justify-between gap-3 p-4 transition hover:border-[#1B4332]/40"
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    {item.imageUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={item.imageUrl}
+                        alt=""
+                        className="h-14 w-14 shrink-0 rounded-xl border border-[#E5DEC9] object-cover"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-[#1B4332]">
+                        <span className="rounded-full bg-[#E3F1E9] px-2 py-0.5">
+                          {item.sourceName}
+                        </span>
+                        <span className="font-mono-num text-[#655F56]">
+                          {formatCompactAge(item.postedAt)} ago
+                        </span>
+                      </div>
+                      <h3 className="mt-1.5 line-clamp-2 text-sm font-bold leading-snug text-[#181613] group-hover:text-[#1B4332]">
+                        {item.title}
+                      </h3>
+                    </div>
+                  </div>
+                  <ExternalLink className="mt-1 h-4 w-4 shrink-0 text-[#655F56] transition group-hover:text-[#1B4332]" />
+                </a>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </AppShell>
   );

@@ -1,8 +1,12 @@
 import { SUPPORTED_CURRENCIES, type FiatCurrencyCode } from "@/lib/currencies";
 import type {
+  MarketCommodityItem,
+  MarketTokenItem,
   MultiFiatRates,
+  NewsArticle,
   ShieldCheckRow,
   ShieldVerdict,
+  TimeframeMetrics,
   TokenizedStockItem,
   TokenShieldReport,
   WalletTradeItem,
@@ -196,6 +200,9 @@ export interface TokenMultiMeta {
   totalReserveUsd: number | null;
   topPoolAddress: string | null;
   topPoolReserveUsd: number | null;
+  poolCreatedAt: string | null;
+  priceChangePct: TimeframeMetrics;
+  volumeUsd: TimeframeMetrics;
 }
 
 /**
@@ -232,6 +239,19 @@ export async function getTokensMultiMetadata(
       attributes?: {
         address?: string;
         reserve_in_usd?: string | null;
+        pool_created_at?: string | null;
+        price_change_percentage?: {
+          m5?: string | null;
+          h1?: string | null;
+          h6?: string | null;
+          h24?: string | null;
+        };
+        volume_usd?: {
+          m5?: string | null;
+          h1?: string | null;
+          h6?: string | null;
+          h24?: string | null;
+        };
       };
     }>;
   }
@@ -245,12 +265,35 @@ export async function getTokensMultiMetadata(
       30_000
     );
 
-    const poolMap = new Map<string, { address: string | null; reserveUsd: number | null }>();
+    const poolMap = new Map<
+      string,
+      {
+        address: string | null;
+        reserveUsd: number | null;
+        poolCreatedAt: string | null;
+        priceChangePct: TimeframeMetrics;
+        volumeUsd: TimeframeMetrics;
+      }
+    >();
     for (const inc of resp.included || []) {
       if (inc.id && inc.type === "pool") {
+        const pa = inc.attributes;
         poolMap.set(inc.id, {
-          address: inc.attributes?.address || null,
-          reserveUsd: toNum(inc.attributes?.reserve_in_usd),
+          address: pa?.address || null,
+          reserveUsd: toNum(pa?.reserve_in_usd),
+          poolCreatedAt: pa?.pool_created_at || null,
+          priceChangePct: {
+            m5: toNum(pa?.price_change_percentage?.m5),
+            h1: toNum(pa?.price_change_percentage?.h1),
+            h6: toNum(pa?.price_change_percentage?.h6),
+            h24: toNum(pa?.price_change_percentage?.h24),
+          },
+          volumeUsd: {
+            m5: toNum(pa?.volume_usd?.m5),
+            h1: toNum(pa?.volume_usd?.h1),
+            h6: toNum(pa?.volume_usd?.h6),
+            h24: toNum(pa?.volume_usd?.h24),
+          },
         });
       }
     }
@@ -260,6 +303,7 @@ export async function getTokensMultiMetadata(
       if (!a?.address) continue;
       const topPoolId = item.relationships?.top_pools?.data?.[0]?.id;
       const topPool = topPoolId ? poolMap.get(topPoolId) : undefined;
+      const h24Vol = toNum(a.volume_usd?.h24) ?? topPool?.volumeUsd.h24 ?? null;
       out[a.address] = {
         address: a.address,
         name: a.name || a.symbol || a.address.slice(0, 6),
@@ -268,11 +312,24 @@ export async function getTokensMultiMetadata(
         imageUrl: a.image_url || null,
         coingeckoCoinId: a.coingecko_coin_id || null,
         priceUsd: toNum(a.price_usd),
-        volume24hUsd: toNum(a.volume_usd?.h24),
+        volume24hUsd: h24Vol,
         marketCapUsd: toNum(a.market_cap_usd),
         totalReserveUsd: toNum(a.total_reserve_in_usd),
         topPoolAddress: topPool?.address || null,
         topPoolReserveUsd: topPool?.reserveUsd ?? null,
+        poolCreatedAt: topPool?.poolCreatedAt ?? null,
+        priceChangePct: topPool?.priceChangePct ?? {
+          m5: null,
+          h1: null,
+          h6: null,
+          h24: null,
+        },
+        volumeUsd: {
+          m5: topPool?.volumeUsd.m5 ?? null,
+          h1: topPool?.volumeUsd.h1 ?? null,
+          h6: topPool?.volumeUsd.h6 ?? null,
+          h24: h24Vol,
+        },
       };
     }
   }
@@ -624,37 +681,49 @@ function normalizeStockTicker(symbol: string): string {
   return s;
 }
 
-function detectIssuer(id: string, name: string): string {
+function detectIssuer(id: string, name: string): { label: string; key: "ondo" | "xstocks" | "other" } {
   const hay = `${id} ${name}`.toLowerCase();
-  if (hay.includes("xstock")) return "xStocks (Backed)";
-  if (hay.includes("ondo")) return "Ondo Finance";
-  if (hay.includes("bstock")) return "bStocks";
-  if (hay.includes("prestock")) return "PreStocks";
-  return "Solana RWA";
+  if (hay.includes("xstock")) return { label: "xStocks", key: "xstocks" };
+  if (hay.includes("ondo")) return { label: "Ondo", key: "ondo" };
+  if (hay.includes("bstock")) return { label: "bStocks", key: "other" };
+  if (hay.includes("prestock")) return { label: "PreStocks", key: "other" };
+  return { label: "Solana RWA", key: "other" };
 }
 
-/**
- * Fetch real, live tokenized stocks deployed on Solana Mainnet from CoinGecko's
- * tokenized-stock category, /coins/list platforms, /rwas/markets reference prices, and /tokens/multi.
- */
-export async function getLiveSolanaTokenizedStocks(): Promise<TokenizedStockItem[]> {
-  const cached = getCached<TokenizedStockItem[]>("sapa:solana-tokenized-stocks");
-  if (cached) return cached;
-
-  interface CoinMarketRow {
-    id: string;
-    symbol: string;
-    name: string;
-    image?: string;
-    current_price?: number | null;
-    price_change_percentage_24h?: number | null;
-    total_volume?: number | null;
-  }
-
+async function getSolanaMintByCoinIdMap(): Promise<Map<string, string>> {
   interface CoinListRow {
     id: string;
     platforms?: Record<string, string>;
   }
+  const coinsList = await cgFetch<CoinListRow[]>("/coins/list?include_platform=true", 3_600_000);
+  const solMintById = new Map<string, string>();
+  for (const row of coinsList) {
+    const solMint = row.platforms?.solana?.trim();
+    if (solMint) {
+      solMintById.set(row.id, solMint);
+    }
+  }
+  return solMintById;
+}
+
+interface CoinMarketCategoryRow {
+  id: string;
+  symbol: string;
+  name: string;
+  image?: string;
+  current_price?: number | null;
+  market_cap?: number | null;
+  price_change_percentage_24h?: number | null;
+  total_volume?: number | null;
+}
+
+/**
+ * Fetch real, live tokenized stocks & ETFs deployed on Solana Mainnet from CoinGecko's
+ * tokenized-stock and tokenized-exchange-traded-funds-etfs categories, /coins/list, /rwas/markets, and /tokens/multi.
+ */
+export async function getLiveSolanaTokenizedStocks(): Promise<TokenizedStockItem[]> {
+  const cached = getCached<TokenizedStockItem[]>("sapa:solana-tokenized-stocks-v2");
+  if (cached) return cached;
 
   interface RwaMarketRow {
     id: string;
@@ -666,22 +735,24 @@ export async function getLiveSolanaTokenizedStocks(): Promise<TokenizedStockItem
     };
   }
 
-  const [markets, coinsList, rwaMarkets] = await Promise.all([
-    cgFetch<CoinMarketRow[]>(
+  const [equities, etfs, commodityEtps, solMintById, rwaMarkets] = await Promise.all([
+    cgFetch<CoinMarketCategoryRow[]>(
       "/coins/markets?vs_currency=usd&category=tokenized-stock&order=market_cap_desc&per_page=100&page=1",
       60_000
     ),
-    cgFetch<CoinListRow[]>("/coins/list?include_platform=true", 3_600_000),
+    cgFetch<CoinMarketCategoryRow[]>(
+      "/coins/markets?vs_currency=usd&category=tokenized-exchange-traded-funds-etfs&order=market_cap_desc&per_page=100&page=1",
+      60_000
+    ),
+    cgFetch<CoinMarketCategoryRow[]>(
+      "/coins/markets?vs_currency=usd&category=tokenized-commodity-exchange-traded-products-etps&order=market_cap_desc&per_page=50&page=1",
+      60_000
+    ).catch(() => [] as CoinMarketCategoryRow[]),
+    getSolanaMintByCoinIdMap(),
     cgFetch<RwaMarketRow[]>("/rwas/markets?per_page=100&page=1", 60_000),
   ]);
 
-  const solMintById = new Map<string, string>();
-  for (const row of coinsList) {
-    const solMint = row.platforms?.solana?.trim();
-    if (solMint) {
-      solMintById.set(row.id, solMint);
-    }
-  }
+  const commodityIds = new Set(commodityEtps.map((c) => c.id));
 
   const rwaRefBySymbol = new Map<string, { priceUsd: number; symbol: string }>();
   for (const rwa of rwaMarkets) {
@@ -694,18 +765,37 @@ export async function getLiveSolanaTokenizedStocks(): Promise<TokenizedStockItem
     }
   }
 
-  const solanaStocks = markets
-    .map((m) => {
-      const solanaMint = solMintById.get(m.id);
-      return solanaMint ? { market: m, solanaMint } : null;
-    })
-    .filter((item): item is { market: CoinMarketRow; solanaMint: string } => item !== null)
-    .slice(0, 24);
+  const combinedByMint = new Map<
+    string,
+    { market: CoinMarketCategoryRow; solanaMint: string; assetClass: "equity" | "etf" }
+  >();
+
+  for (const m of equities) {
+    const solanaMint = solMintById.get(m.id);
+    if (!solanaMint || commodityIds.has(m.id) || combinedByMint.has(solanaMint)) continue;
+    combinedByMint.set(solanaMint, { market: m, solanaMint, assetClass: "equity" });
+  }
+
+  for (const m of etfs) {
+    const solanaMint = solMintById.get(m.id);
+    if (!solanaMint || commodityIds.has(m.id)) continue;
+    if (!combinedByMint.has(solanaMint)) {
+      combinedByMint.set(solanaMint, { market: m, solanaMint, assetClass: "etf" });
+    } else {
+      // Tag existing entry as ETF if it appears in the ETF category
+      const existing = combinedByMint.get(solanaMint)!;
+      combinedByMint.set(solanaMint, { ...existing, assetClass: "etf" });
+    }
+  }
+
+  const solanaStocks = Array.from(combinedByMint.values())
+    .sort((a, b) => (b.market.market_cap ?? 0) - (a.market.market_cap ?? 0))
+    .slice(0, 40);
 
   const mints = solanaStocks.map((s) => s.solanaMint);
   const onchainMeta = await getTokensMultiMetadata(mints);
 
-  const items: TokenizedStockItem[] = solanaStocks.map(({ market, solanaMint }) => {
+  const items: TokenizedStockItem[] = solanaStocks.map(({ market, solanaMint, assetClass }) => {
     const meta = onchainMeta[solanaMint];
     const baseTicker = normalizeStockTicker(market.symbol);
     const ref = rwaRefBySymbol.get(baseTicker) || rwaRefBySymbol.get(market.symbol.toLowerCase());
@@ -722,12 +812,15 @@ export async function getLiveSolanaTokenizedStocks(): Promise<TokenizedStockItem
       name: market.name,
       imageUrl: market.image || meta?.imageUrl || null,
       solanaMint,
-      issuer: detectIssuer(market.id, market.name),
+      issuer: detectIssuer(market.id, market.name).label,
+      assetClass,
       referenceSymbol: ref?.symbol || baseTicker.toUpperCase(),
       referencePriceUsd,
       onchainPriceUsd,
       spreadPct,
-      priceChange24hPct: market.price_change_percentage_24h ?? null,
+      priceChange24hPct:
+        market.price_change_percentage_24h ?? meta?.priceChangePct.h24 ?? null,
+      marketCapUsd: market.market_cap ?? meta?.marketCapUsd ?? null,
       solanaLiquidityUsd: meta?.totalReserveUsd ?? meta?.topPoolReserveUsd ?? null,
       solanaVolume24hUsd: meta?.volume24hUsd ?? market.total_volume ?? null,
       topPoolAddress: meta?.topPoolAddress ?? null,
@@ -735,7 +828,233 @@ export async function getLiveSolanaTokenizedStocks(): Promise<TokenizedStockItem
     };
   });
 
-  return setCached("sapa:solana-tokenized-stocks", items, 60_000);
+  return setCached("sapa:solana-tokenized-stocks-v2", items, 60_000);
+}
+
+/**
+ * Fetch live tokenized commodities & commodity ETPs on Solana Mainnet (GLDx, SLVon, PAXG, XAUT0, USOon, etc.).
+ */
+export async function getLiveSolanaCommodities(): Promise<MarketCommodityItem[]> {
+  const cached = getCached<MarketCommodityItem[]>("sapa:solana-commodities-v1");
+  if (cached) return cached;
+
+  const [commodityEtps, commodities, solMintById] = await Promise.all([
+    cgFetch<CoinMarketCategoryRow[]>(
+      "/coins/markets?vs_currency=usd&category=tokenized-commodity-exchange-traded-products-etps&order=market_cap_desc&per_page=100&page=1",
+      60_000
+    ),
+    cgFetch<CoinMarketCategoryRow[]>(
+      "/coins/markets?vs_currency=usd&category=tokenized-commodities&order=market_cap_desc&per_page=100&page=1",
+      60_000
+    ),
+    getSolanaMintByCoinIdMap(),
+  ]);
+
+  const byMint = new Map<string, { market: CoinMarketCategoryRow; solanaMint: string }>();
+  for (const m of [...commodityEtps, ...commodities]) {
+    const solanaMint = solMintById.get(m.id);
+    if (!solanaMint || byMint.has(solanaMint)) continue;
+    byMint.set(solanaMint, { market: m, solanaMint });
+  }
+
+  const list = Array.from(byMint.values()).slice(0, 30);
+  const metaMap = await getTokensMultiMetadata(list.map((c) => c.solanaMint));
+
+  const items: MarketCommodityItem[] = list.map(({ market, solanaMint }) => {
+    const meta = metaMap[solanaMint];
+    const issuerInfo = detectIssuer(market.id, market.name);
+    const h24Change = meta?.priceChangePct.h24 ?? market.price_change_percentage_24h ?? null;
+    const h24Vol = meta?.volumeUsd.h24 ?? market.total_volume ?? null;
+
+    return {
+      id: market.id,
+      symbol: market.symbol.toUpperCase(),
+      name: market.name,
+      imageUrl: market.image || meta?.imageUrl || null,
+      solanaMint,
+      issuer: issuerInfo.label,
+      issuerKey: issuerInfo.key,
+      priceUsd: meta?.priceUsd ?? market.current_price ?? null,
+      marketCapUsd: market.market_cap ?? meta?.marketCapUsd ?? null,
+      liquidityUsd: meta?.totalReserveUsd ?? meta?.topPoolReserveUsd ?? null,
+      poolCreatedAt: meta?.poolCreatedAt ?? null,
+      priceChangePct: {
+        m5: meta?.priceChangePct.m5 ?? null,
+        h1: meta?.priceChangePct.h1 ?? null,
+        h6: meta?.priceChangePct.h6 ?? null,
+        h24: h24Change,
+      },
+      volumeUsd: {
+        m5: meta?.volumeUsd.m5 ?? null,
+        h1: meta?.volumeUsd.h1 ?? null,
+        h6: meta?.volumeUsd.h6 ?? null,
+        h24: h24Vol,
+      },
+      decimals: meta?.decimals ?? 8,
+    };
+  });
+
+  items.sort((a, b) => (b.volumeUsd.h24 ?? 0) - (a.volumeUsd.h24 ?? 0));
+  return setCached("sapa:solana-commodities-v1", items, 60_000);
+}
+
+/**
+ * Fetch live crypto and market news from CoinGecko /news.
+ */
+export async function getCryptoNews(perPage = 8): Promise<NewsArticle[]> {
+  interface RawNewsRow {
+    title?: string;
+    url?: string;
+    image?: string | null;
+    author?: string | null;
+    posted_at?: string;
+    source_name?: string;
+    related_coin_ids?: string[];
+  }
+
+  const raw = await cgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>(
+    `/news?per_page=${Math.min(20, Math.max(1, perPage))}`,
+    120_000
+  );
+  const rows = Array.isArray(raw) ? raw : raw.data || [];
+
+  return rows
+    .filter((r) => r.title && r.url)
+    .map((r, idx) => ({
+      id: `${r.posted_at || idx}-${r.title!.slice(0, 24)}`,
+      title: r.title!,
+      url: r.url!,
+      imageUrl: r.image || null,
+      author: r.author || null,
+      sourceName: r.source_name || "CoinGecko News",
+      postedAt: r.posted_at || new Date().toISOString(),
+      relatedCoinIds: Array.isArray(r.related_coin_ids) ? r.related_coin_ids : [],
+    }));
+}
+
+/**
+ * Fetch live trending or top-traded Solana DEX pools with multi-timeframe price changes and volumes.
+ */
+export async function getSolanaMarketTokens(
+  mode: "trending" | "top_traded"
+): Promise<MarketTokenItem[]> {
+  interface PoolsResp {
+    data?: Array<{
+      attributes?: {
+        address?: string;
+        name?: string;
+        pool_created_at?: string | null;
+        base_token_price_usd?: string | null;
+        market_cap_usd?: string | null;
+        fdv_usd?: string | null;
+        reserve_in_usd?: string | null;
+        price_change_percentage?: {
+          m5?: string | null;
+          h1?: string | null;
+          h6?: string | null;
+          h24?: string | null;
+        };
+        volume_usd?: {
+          m5?: string | null;
+          h1?: string | null;
+          h6?: string | null;
+          h24?: string | null;
+        };
+      };
+      relationships?: {
+        base_token?: { data?: { id?: string } };
+        dex?: { data?: { id?: string } };
+      };
+    }>;
+    included?: Array<{
+      id?: string;
+      type?: string;
+      attributes?: {
+        address?: string;
+        name?: string;
+        symbol?: string;
+        decimals?: number;
+        image_url?: string | null;
+        coingecko_coin_id?: string | null;
+      };
+    }>;
+  }
+
+  const endpoint =
+    mode === "top_traded"
+      ? "/onchain/networks/solana/pools?include=base_token&sort=h24_volume_usd_desc&page=1"
+      : "/onchain/networks/solana/trending_pools?include=base_token&page=1";
+
+  const resp = await cgFetch<PoolsResp>(endpoint, 30_000);
+
+  const tokenById = new Map<
+    string,
+    {
+      address: string;
+      name: string;
+      symbol: string;
+      decimals: number;
+      imageUrl: string | null;
+      verified: boolean;
+    }
+  >();
+
+  for (const inc of resp.included || []) {
+    if (inc.id && inc.type === "token" && inc.attributes?.address) {
+      tokenById.set(inc.id, {
+        address: inc.attributes.address,
+        name: inc.attributes.name || inc.attributes.symbol || inc.attributes.address.slice(0, 6),
+        symbol: inc.attributes.symbol || inc.attributes.address.slice(0, 4).toUpperCase(),
+        decimals: typeof inc.attributes.decimals === "number" ? inc.attributes.decimals : 6,
+        imageUrl: inc.attributes.image_url || null,
+        verified: Boolean(inc.attributes.coingecko_coin_id),
+      });
+    }
+  }
+
+  const seenMints = new Set<string>();
+  const items: MarketTokenItem[] = [];
+
+  for (const pool of resp.data || []) {
+    const baseTokenId = pool.relationships?.base_token?.data?.id;
+    const token = baseTokenId ? tokenById.get(baseTokenId) : undefined;
+    const mint =
+      token?.address ||
+      (baseTokenId?.startsWith("solana_") ? baseTokenId.slice(7) : "");
+    if (!mint || seenMints.has(mint)) continue;
+    seenMints.add(mint);
+
+    const a = pool.attributes;
+    items.push({
+      mint,
+      symbol: token?.symbol || a?.name?.split("/")[0]?.trim() || mint.slice(0, 4).toUpperCase(),
+      name: token?.name || a?.name || mint,
+      imageUrl: token?.imageUrl || null,
+      decimals: token?.decimals ?? 6,
+      verified: token?.verified ?? false,
+      poolAddress: a?.address || "",
+      poolName: a?.name || "",
+      poolCreatedAt: a?.pool_created_at || null,
+      dexId: pool.relationships?.dex?.data?.id || null,
+      priceUsd: toNum(a?.base_token_price_usd),
+      marketCapUsd: toNum(a?.market_cap_usd) ?? toNum(a?.fdv_usd),
+      liquidityUsd: toNum(a?.reserve_in_usd),
+      priceChangePct: {
+        m5: toNum(a?.price_change_percentage?.m5),
+        h1: toNum(a?.price_change_percentage?.h1),
+        h6: toNum(a?.price_change_percentage?.h6),
+        h24: toNum(a?.price_change_percentage?.h24),
+      },
+      volumeUsd: {
+        m5: toNum(a?.volume_usd?.m5),
+        h1: toNum(a?.volume_usd?.h1),
+        h6: toNum(a?.volume_usd?.h6),
+        h24: toNum(a?.volume_usd?.h24),
+      },
+    });
+  }
+
+  return items;
 }
 
 /**

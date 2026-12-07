@@ -3,7 +3,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ReceiptText, Send, ShieldCheck, Wallet } from "lucide-react";
+import { Send, ShieldCheck, TrendingUp, Wallet } from "lucide-react";
 import { CoinGeckoBadge, SapaWordmark } from "@/components/icons/sapa-icons";
 import { CurrencySelector } from "@/components/layout/CurrencySelector";
 import { WalletConnectButton } from "@/components/wallet/WalletConnectButton";
@@ -11,9 +11,9 @@ import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { href: "/pocket", label: "Pocket", mobileLabel: "Pocket", icon: Wallet },
-  { href: "/pay", label: "Get Paid", mobileLabel: "Get Paid", icon: Send },
+  { href: "/markets", label: "Markets", mobileLabel: "Markets", icon: TrendingUp },
   { href: "/guard", label: "SAPA Swap", mobileLabel: "Swap", icon: ShieldCheck },
-  { href: "/tax", label: "Tax", mobileLabel: "Tax", icon: ReceiptText },
+  { href: "/pay", label: "Get Paid", mobileLabel: "Get Paid", icon: Send },
 ] as const;
 
 function DesktopNav() {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  getLiveSolanaCommodities,
   getLiveSolanaTokenizedStocks,
   getMultiFiatRates,
   getOnchainTokenPrices,
@@ -26,14 +27,19 @@ export async function GET(
   }
 
   try {
-    const [rawBalances, rates, pnlAndTrades, tokenizedStocks] = await Promise.all([
-      getWalletBalances(address),
-      getMultiFiatRates(),
-      getWalletPnlAndTrades(address),
-      getLiveSolanaTokenizedStocks().catch(() => []),
-    ]);
+    const [rawBalances, rates, pnlAndTrades, tokenizedStocks, tokenizedCommodities] =
+      await Promise.all([
+        getWalletBalances(address),
+        getMultiFiatRates(),
+        getWalletPnlAndTrades(address),
+        getLiveSolanaTokenizedStocks().catch(() => []),
+        getLiveSolanaCommodities().catch(() => []),
+      ]);
 
-    const stockMintSet = new Set(tokenizedStocks.map((s) => s.solanaMint));
+    const stockMintSet = new Set([
+      ...tokenizedStocks.map((s) => s.solanaMint),
+      ...tokenizedCommodities.map((c) => c.solanaMint),
+    ]);
     const mints = rawBalances.map((b) => b.mint);
 
     const [pricesMap, metaMap] = await Promise.all([

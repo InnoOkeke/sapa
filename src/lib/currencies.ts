@@ -48,6 +48,36 @@ export function formatFiat(amount: number, currencyCode: FiatCurrencyCode): stri
 }
 
 /**
+ * Format token prices across sub-cent meme tokens ($0.000456) up to full-dollar equities.
+ */
+export function formatTokenPrice(amount: number, currencyCode: FiatCurrencyCode): string {
+  const meta = CURRENCY_MAP[currencyCode];
+  const abs = Math.abs(amount);
+  if (abs === 0) return formatFiat(0, currencyCode);
+  if (abs >= 1) {
+    return new Intl.NumberFormat(meta.locale, {
+      style: "currency",
+      currency: meta.code,
+      maximumFractionDigits: abs >= 10_000 ? 0 : 2,
+    }).format(amount);
+  }
+  if (abs >= 0.01) {
+    return new Intl.NumberFormat(meta.locale, {
+      style: "currency",
+      currency: meta.code,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 4,
+    }).format(amount);
+  }
+  return new Intl.NumberFormat(meta.locale, {
+    style: "currency",
+    currency: meta.code,
+    maximumSignificantDigits: 3,
+    maximumFractionDigits: 8,
+  }).format(amount);
+}
+
+/**
  * Format USD liquidity or volume compactly for mobile cards ($1.4M, $320K).
  */
 export function formatCompactUsd(value: number): string {
