@@ -332,7 +332,7 @@ export default function PayPage() {
                     onClick={() =>
                       copyText(
                         "blink",
-                        `https://dial.to/?action=solana-action:${encodeURIComponent(
+                        `${origin}/blink?action=solana-action:${encodeURIComponent(
                           `${origin}/api/actions/pay/${activeInvoice.id}`
                         )}`
                       )

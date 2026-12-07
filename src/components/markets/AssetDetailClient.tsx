@@ -392,7 +392,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                   const origin = window.location.origin;
                   const shareUrl =
                     detail.kind === "token"
-                      ? `https://dial.to/?action=solana-action:${encodeURIComponent(
+                      ? `${origin}/blink?action=solana-action:${encodeURIComponent(
                         `${origin}/api/actions/check/${detail.mint}`
                       )}`
                       : window.location.href;

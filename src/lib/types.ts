@@ -112,6 +112,10 @@ export interface TokenShieldReport {
   }>;
 }
 
+export type TimeframeKey = "m5" | "h1" | "h6" | "h24";
+
+export type TimeframeMetrics = Record<TimeframeKey, number | null>;
+
 export interface TokenizedStockItem {
   id: string;
   symbol: string;
@@ -125,16 +129,13 @@ export interface TokenizedStockItem {
   onchainPriceUsd: number | null;
   spreadPct: number | null;
   priceChange24hPct: number | null;
+  priceChangePct: TimeframeMetrics;
   marketCapUsd: number | null;
   solanaLiquidityUsd: number | null;
   solanaVolume24hUsd: number | null;
   topPoolAddress: string | null;
   decimals: number;
 }
-
-export type TimeframeKey = "m5" | "h1" | "h6" | "h24";
-
-export type TimeframeMetrics = Record<TimeframeKey, number | null>;
 
 export interface NewsArticle {
   id: string;

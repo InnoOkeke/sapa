@@ -735,7 +735,7 @@ export async function getLiveSolanaTokenizedStocksCached(): Promise<{
   cacheStatus: CacheStatus;
 }> {
   const { value, cacheStatus } = await cachedFetchWithMeta<TokenizedStockItem[]>(
-    "sapa:solana-tokenized-stocks:v2",
+    "sapa:solana-tokenized-stocks:v3",
     300,
     async () => {
       interface RwaMarketRow {
@@ -833,6 +833,12 @@ export async function getLiveSolanaTokenizedStocksCached(): Promise<{
           spreadPct,
           priceChange24hPct:
             market.price_change_percentage_24h ?? meta?.priceChangePct.h24 ?? null,
+          priceChangePct: {
+            m5: meta?.priceChangePct.m5 ?? null,
+            h1: meta?.priceChangePct.h1 ?? null,
+            h6: meta?.priceChangePct.h6 ?? null,
+            h24: meta?.priceChangePct.h24 ?? market.price_change_percentage_24h ?? null,
+          },
           marketCapUsd: market.market_cap ?? meta?.marketCapUsd ?? null,
           solanaLiquidityUsd: meta?.totalReserveUsd ?? meta?.topPoolReserveUsd ?? null,
           solanaVolume24hUsd: meta?.volume24hUsd ?? market.total_volume ?? null,

@@ -308,7 +308,7 @@ function GuardInner() {
                         type="button"
                         onClick={async () => {
                           const origin = window.location.origin;
-                          const blink = `https://dial.to/?action=solana-action:${encodeURIComponent(
+                          const blink = `${origin}/blink?action=solana-action:${encodeURIComponent(
                             `${origin}/api/actions/check/${audit.mint}`
                           )}`;
                           await navigator.clipboard.writeText(blink);

@@ -92,7 +92,7 @@ function MarketsInner() {
     () => readClientCache<MarketTokenItem[]>("markets:tokens:trending") || []
   );
   const [stocks, setStocks] = useState<TokenizedStockItem[]>(
-    () => readClientCache<TokenizedStockItem[]>("markets:stocks") || []
+    () => readClientCache<TokenizedStockItem[]>("markets:stocks:v2") || []
   );
   const [commodities, setCommodities] = useState<MarketCommodityItem[]>(
     () => readClientCache<MarketCommodityItem[]>("markets:commodities") || []
@@ -189,7 +189,7 @@ function MarketsInner() {
   }, []);
 
   const loadStocks = useCallback(async (force = false) => {
-    const cacheKey = "markets:stocks";
+    const cacheKey = "markets:stocks:v2";
     if (!force) {
       const cached = readClientCache<TokenizedStockItem[]>(cacheKey);
       if (cached) {
@@ -530,7 +530,7 @@ function MarketsInner() {
         )}
 
         {activeTab === "stocks" && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="inline-flex items-center gap-1.5">
               {(
                 [
@@ -554,9 +554,24 @@ function MarketsInner() {
                 </button>
               ))}
             </div>
-            <span className="text-[11px] font-semibold text-[#655F56]">
-              Direct Buy / Sell — no Shield gate needed
-            </span>
+
+            <div className="inline-flex items-center gap-1 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] p-1">
+              {TIMEFRAMES.map((tf) => (
+                <button
+                  key={tf.key}
+                  type="button"
+                  onClick={() => setTimeframe(tf.key)}
+                  className={cn(
+                    "font-mono-num cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold transition",
+                    timeframe === tf.key
+                      ? "bg-[#1B4332] text-[#FBF9F4]"
+                      : "text-[#655F56] hover:text-[#181613]"
+                  )}
+                >
+                  {tf.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -824,7 +839,12 @@ function MarketsInner() {
                         <p className="font-mono-num text-xs font-bold text-[#181613] sm:text-sm">
                           {toPrice(stock.onchainPriceUsd)}
                         </p>
-                        <ChangePctLabel pct={stock.priceChange24hPct} />
+                        <ChangePctLabel
+                          pct={
+                            stock.priceChangePct?.[timeframe] ??
+                            (timeframe === "h24" ? stock.priceChange24hPct : null)
+                          }
+                        />
                       </div>
 
                       <div className="hidden text-right sm:block">
