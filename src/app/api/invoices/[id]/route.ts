@@ -1,8 +1,23 @@
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { getDb } from "@/db";
 import { invoices } from "@/db/schema";
 import { getMultiFiatRates } from "@/lib/server/coingecko";
+import { isValidSolanaAddress } from "@/lib/server/solana";
+
+const PatchInvoiceSchema = z.object({
+  creatorWallet: z.string().refine(isValidSolanaAddress, "Invalid Solana creator wallet."),
+  action: z.literal("cancel"),
+});
+
+function serializeInvoice(row: typeof invoices.$inferSelect) {
+  return {
+    ...row,
+    createdAt: row.createdAt.toISOString(),
+    paidAt: row.paidAt ? row.paidAt.toISOString() : null,
+  };
+}
 
 export async function GET(
   _req: Request,
@@ -18,15 +33,70 @@ export async function GET(
 
     const rates = await getMultiFiatRates().catch(() => null);
     return NextResponse.json({
-      invoice: {
-        ...row,
-        createdAt: row.createdAt.toISOString(),
-        paidAt: row.paidAt ? row.paidAt.toISOString() : null,
-      },
+      invoice: serializeInvoice(row),
       rates,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to load invoice.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function PATCH(
+  req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { id } = await context.params;
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+
+  const parsed = PatchInvoiceSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message || "Invalid invoice update payload." },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const db = getDb();
+    const [existing] = await db.select().from(invoices).where(eq(invoices.id, id)).limit(1);
+    if (!existing) {
+      return NextResponse.json({ error: "Invoice not found." }, { status: 404 });
+    }
+
+    if (existing.creatorWallet !== parsed.data.creatorWallet) {
+      return NextResponse.json(
+        { error: "Only the wallet that created this invoice can cancel it." },
+        { status: 403 }
+      );
+    }
+
+    if (existing.status === "PAID") {
+      return NextResponse.json(
+        { error: "Paid invoices cannot be cancelled." },
+        { status: 409 }
+      );
+    }
+
+    if (existing.status === "CANCELLED") {
+      return NextResponse.json({ invoice: serializeInvoice(existing) });
+    }
+
+    const [updated] = await db
+      .update(invoices)
+      .set({ status: "CANCELLED" })
+      .where(eq(invoices.id, id))
+      .returning();
+
+    return NextResponse.json({ invoice: serializeInvoice(updated) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to cancel invoice.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

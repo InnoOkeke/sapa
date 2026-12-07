@@ -1214,23 +1214,29 @@ export interface SearchPoolResult {
   mint: string;
   symbol: string;
   name: string;
+  imageUrl: string | null;
+  verified: boolean;
   poolName: string;
+  poolCreatedAt: string | null;
   priceUsd: number | null;
+  priceChange24hPct: number | null;
   liquidityUsd: number | null;
   volume24hUsd: number | null;
 }
 
 /**
- * Search Solana pools/tokens via CoinGecko /onchain/search/pools.
+ * Search ALL Solana tokens & DEX pools indexed on CoinGecko (global /search + Solana mint map + /onchain/search/pools).
  */
 export async function searchSolanaTokens(query: string): Promise<SearchPoolResult[]> {
-  interface SearchResp {
+  interface PoolSearchResp {
     data?: Array<{
       attributes?: {
         name?: string;
+        pool_created_at?: string | null;
         base_token_price_usd?: string | null;
         reserve_in_usd?: string | null;
         volume_usd?: { h24?: string | null };
+        price_change_percentage?: { h24?: string | null };
       };
       relationships?: {
         base_token?: { data?: { id?: string } };
@@ -1238,48 +1244,108 @@ export async function searchSolanaTokens(query: string): Promise<SearchPoolResul
     }>;
   }
 
-  const resp = await cgFetch<SearchResp>(
-    `/onchain/search/pools?query=${encodeURIComponent(query)}&network=solana`,
-    60
-  );
+  interface GlobalSearchResp {
+    coins?: Array<{
+      id?: string;
+      name?: string;
+      symbol?: string;
+      thumb?: string;
+      large?: string;
+    }>;
+  }
+
+  const [poolRes, globalRes, solMintMap] = await Promise.all([
+    cgFetch<PoolSearchResp>(
+      `/onchain/search/pools?query=${encodeURIComponent(query)}&network=solana`,
+      60
+    ).catch(() => ({ data: [] }) as PoolSearchResp),
+    cgFetch<GlobalSearchResp>(`/search?query=${encodeURIComponent(query)}`, 120).catch(
+      () => ({ coins: [] }) as GlobalSearchResp
+    ),
+    getSolanaMintByCoinIdMap().catch(() => new Map<string, string>()),
+  ]);
 
   const seenMints = new Set<string>();
   const prelim: Array<{
     mint: string;
+    symbolHint: string | null;
+    nameHint: string | null;
+    imageHint: string | null;
+    verifiedHint: boolean;
     poolName: string;
+    poolCreatedAt: string | null;
     priceUsd: number | null;
+    priceChange24hPct: number | null;
     liquidityUsd: number | null;
     volume24hUsd: number | null;
   }> = [];
 
-  for (const row of resp.data || []) {
+  // 1. CoinGecko global coin matches that live on Solana Mainnet
+  for (const coin of globalRes.coins || []) {
+    if (!coin.id) continue;
+    const mint = solMintMap.get(coin.id);
+    if (!mint || seenMints.has(mint)) continue;
+    seenMints.add(mint);
+    prelim.push({
+      mint,
+      symbolHint: coin.symbol?.toUpperCase() || null,
+      nameHint: coin.name || null,
+      imageHint: coin.large || coin.thumb || null,
+      verifiedHint: true,
+      poolName: coin.name || coin.symbol || mint,
+      poolCreatedAt: null,
+      priceUsd: null,
+      priceChange24hPct: null,
+      liquidityUsd: null,
+      volume24hUsd: null,
+    });
+    if (prelim.length >= 12) break;
+  }
+
+  // 2. Live Solana onchain DEX pools (captures newly launched / long-tail SPL tokens)
+  for (const row of poolRes.data || []) {
+    if (prelim.length >= 12) break;
     const rawId = row.relationships?.base_token?.data?.id || "";
     const mint = rawId.startsWith("solana_") ? rawId.slice(7) : rawId;
     if (!mint || seenMints.has(mint)) continue;
     seenMints.add(mint);
     prelim.push({
       mint,
+      symbolHint: null,
+      nameHint: null,
+      imageHint: null,
+      verifiedHint: false,
       poolName: row.attributes?.name || mint,
+      poolCreatedAt: row.attributes?.pool_created_at || null,
       priceUsd: toNum(row.attributes?.base_token_price_usd),
+      priceChange24hPct: toNum(row.attributes?.price_change_percentage?.h24),
       liquidityUsd: toNum(row.attributes?.reserve_in_usd),
       volume24hUsd: toNum(row.attributes?.volume_usd?.h24),
     });
-    if (prelim.length >= 10) break;
   }
+
+  if (prelim.length === 0) return [];
 
   const meta = await getTokensMultiMetadata(prelim.map((p) => p.mint)).catch(
     () => ({} as Record<string, TokenMultiMeta>)
   );
 
-  return prelim.map((p) => ({
-    mint: p.mint,
-    symbol: meta[p.mint]?.symbol || p.poolName.split("/")[0]?.trim() || "TOKEN",
-    name: meta[p.mint]?.name || p.poolName,
-    poolName: p.poolName,
-    priceUsd: meta[p.mint]?.priceUsd ?? p.priceUsd,
-    liquidityUsd: p.liquidityUsd ?? meta[p.mint]?.totalReserveUsd ?? null,
-    volume24hUsd: p.volume24hUsd ?? meta[p.mint]?.volume24hUsd ?? null,
-  }));
+  return prelim.map((p) => {
+    const m = meta[p.mint];
+    return {
+      mint: p.mint,
+      symbol: m?.symbol || p.symbolHint || p.poolName.split("/")[0]?.trim() || "TOKEN",
+      name: m?.name || p.nameHint || p.poolName,
+      imageUrl: m?.imageUrl || p.imageHint || null,
+      verified: Boolean(m?.coingeckoCoinId || p.verifiedHint),
+      poolName: p.poolName,
+      poolCreatedAt: m?.poolCreatedAt ?? p.poolCreatedAt,
+      priceUsd: m?.priceUsd ?? p.priceUsd,
+      priceChange24hPct: m?.priceChangePct.h24 ?? p.priceChange24hPct,
+      liquidityUsd: p.liquidityUsd ?? m?.totalReserveUsd ?? m?.topPoolReserveUsd ?? null,
+      volume24hUsd: m?.volume24hUsd ?? p.volume24hUsd ?? null,
+    };
+  });
 }
 
 function cleanDescriptionText(raw: string | null | undefined): string | null {

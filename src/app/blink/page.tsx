@@ -158,12 +158,18 @@ function BlinkViewerInner() {
 
       const payMatch = resolved.path.match(/^\/api\/actions\/pay\/([^/?#]+)/);
       if (payMatch?.[1]) {
+        const isSol = safeTarget.path.includes("token=sol");
         await fetch(`/api/invoices/${encodeURIComponent(payMatch[1])}/confirm`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            txSignature: sig,
-            payerWallet: publicKey.toBase58(),
+            signature: sig,
+            paidByWallet: publicKey.toBase58(),
+            paidTokenMint: isSol
+              ? "So11111111111111111111111111111111111111112"
+              : "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            paidTokenSymbol: isSol ? "SOL" : "USDC",
+            paidTokenAmount: 0,
           }),
         }).catch(() => {});
         void loadAction();

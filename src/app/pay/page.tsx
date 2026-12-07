@@ -1,17 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   AlertCircle,
+  Ban,
   Check,
   ChevronDown,
   Copy,
-  ExternalLink,
+  Loader2,
   Plus,
   Send,
+  XCircle,
   Zap,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -40,6 +41,7 @@ export default function PayPage() {
   const [activeInvoice, setActiveInvoice] = useState<InvoiceRecord | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -142,6 +144,32 @@ export default function PayPage() {
     await navigator.clipboard.writeText(value);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const handleCancelInvoice = async (invoiceId: string) => {
+    if (!connected || !publicKey) return;
+    setCancellingId(invoiceId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/invoices/${encodeURIComponent(invoiceId)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          creatorWallet: publicKey.toBase58(),
+          action: "cancel",
+        }),
+      });
+      const json = (await res.json()) as { invoice?: InvoiceRecord; error?: string };
+      if (!res.ok || !json.invoice) {
+        throw new Error(json.error || "Could not cancel invoice.");
+      }
+      setInvoices((prev) => prev.map((row) => (row.id === invoiceId ? json.invoice! : row)));
+      setActiveInvoice((prev) => (prev?.id === invoiceId ? json.invoice! : prev));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to cancel invoice.");
+    } finally {
+      setCancellingId(null);
+    }
   };
 
   return (
@@ -276,6 +304,8 @@ export default function PayPage() {
                       "shrink-0 rounded-full px-3 py-1 text-xs font-bold",
                       activeInvoice.status === "PAID"
                         ? "bg-[#E3F1E9] text-[#156141]"
+                        : activeInvoice.status === "CANCELLED"
+                        ? "bg-[#F7E2E0] text-[#A62626]"
                         : "bg-[#F8ECD6] text-[#9A5B13]"
                     )}
                   >
@@ -283,70 +313,97 @@ export default function PayPage() {
                   </span>
                 </div>
 
-                <div className="flex flex-col items-center gap-4 rounded-3xl border border-[#E5DEC9] bg-[#F4EFE6] p-5 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="rounded-2xl bg-[#FBF9F4] p-3 shadow-sm">
-                    <QRCodeSVG
-                      value={`${origin}/pay/${activeInvoice.id}`}
-                      size={148}
-                      bgColor="#FBF9F4"
-                      fgColor="#181613"
-                    />
+                {activeInvoice.status === "CANCELLED" ? (
+                  <div className="flex items-start gap-3 rounded-3xl border border-[#A62626]/25 bg-[#F7E2E0]/70 p-5 text-xs text-[#A62626]">
+                    <Ban className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div>
+                      <p className="font-bold">Invoice Cancelled</p>
+                      <p className="mt-1 leading-relaxed text-[#181613]">
+                        This invoice ({formatFiat(activeInvoice.fiatAmount, activeInvoice.fiatCurrency)} ·{" "}
+                        {activeInvoice.usdcAmount.toFixed(2)} USDC) has been cancelled. Its payment
+                        link and Solana Blink no longer accept payments.
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex-1 text-center sm:text-left">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-[#655F56]">
-                      Invoice Amount
-                    </p>
-                    <p className="font-display font-mono-num mt-1 text-3xl font-extrabold text-[#181613]">
-                      {formatFiat(activeInvoice.fiatAmount, activeInvoice.fiatCurrency)}
-                    </p>
-                    <p className="font-mono-num mt-1 text-xs font-semibold text-[#1B4332]">
-                      Settles as {activeInvoice.usdcAmount.toFixed(2)} USDC to{" "}
-                      {shortenAddress(activeInvoice.creatorWallet, 4)}
-                    </p>
-                    <Link
-                      href={`/pay/${activeInvoice.id}`}
-                      className="sapa-btn-primary mt-4 w-full px-5 py-2.5 text-xs sm:w-auto"
-                    >
-                      Open Client Checkout
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </Link>
-                  </div>
-                </div>
+                ) : (
+                  <>
+                    <div className="flex flex-col items-center gap-4 rounded-3xl border border-[#E5DEC9] bg-[#F4EFE6] p-5 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="rounded-2xl bg-[#FBF9F4] p-3 shadow-sm">
+                        <QRCodeSVG
+                          value={`${origin}/pay/${activeInvoice.id}`}
+                          size={148}
+                          bgColor="#FBF9F4"
+                          fgColor="#181613"
+                        />
+                      </div>
+                      <div className="flex-1 text-center sm:text-left">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-[#655F56]">
+                          Invoice Amount
+                        </p>
+                        <p className="font-display font-mono-num mt-1 text-3xl font-extrabold text-[#181613]">
+                          {formatFiat(activeInvoice.fiatAmount, activeInvoice.fiatCurrency)}
+                        </p>
+                        <p className="font-mono-num mt-1 text-xs font-semibold text-[#1B4332]">
+                          Settles as {activeInvoice.usdcAmount.toFixed(2)} USDC to{" "}
+                          {shortenAddress(activeInvoice.creatorWallet, 4)}
+                        </p>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <button
-                    type="button"
-                    onClick={() => copyText("link", `${origin}/pay/${activeInvoice.id}`)}
-                    className="sapa-btn-secondary px-4 py-2.5 text-xs"
-                  >
-                    {copiedKey === "link" ? (
-                      <Check className="h-4 w-4 text-[#156141]" />
-                    ) : (
-                      <Copy className="h-4 w-4" />
-                    )}
-                    {copiedKey === "link" ? "Checkout Link Copied" : "Copy Checkout Link"}
-                  </button>
+                        {activeInvoice.status === "PENDING" && (
+                          <button
+                            type="button"
+                            disabled={cancellingId === activeInvoice.id}
+                            onClick={() => void handleCancelInvoice(activeInvoice.id)}
+                            className="mt-4 inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#A62626]/35 bg-[#F7E2E0] px-4 py-2 text-xs font-bold text-[#A62626] transition hover:bg-[#A62626] hover:text-[#FBF9F4] disabled:opacity-50 sm:w-auto"
+                          >
+                            {cancellingId === activeInvoice.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <XCircle className="h-3.5 w-3.5" />
+                            )}
+                            {cancellingId === activeInvoice.id
+                              ? "Cancelling..."
+                              : "Cancel Invoice"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyText(
-                        "blink",
-                        `${origin}/blink?action=solana-action:${encodeURIComponent(
-                          `${origin}/api/actions/pay/${activeInvoice.id}`
-                        )}`
-                      )
-                    }
-                    className="sapa-btn-accent px-4 py-2.5 text-xs"
-                  >
-                    {copiedKey === "blink" ? (
-                      <Check className="h-4 w-4 text-[#156141]" />
-                    ) : (
-                      <Zap className="h-4 w-4" />
-                    )}
-                    {copiedKey === "blink" ? "Blink URL Copied" : "Copy Solana Blink"}
-                  </button>
-                </div>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => copyText("link", `${origin}/pay/${activeInvoice.id}`)}
+                        className="sapa-btn-secondary px-4 py-2.5 text-xs"
+                      >
+                        {copiedKey === "link" ? (
+                          <Check className="h-4 w-4 text-[#156141]" />
+                        ) : (
+                          <Copy className="h-4 w-4" />
+                        )}
+                        {copiedKey === "link" ? "Checkout Link Copied" : "Copy Checkout Link"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyText(
+                            "blink",
+                            `${origin}/blink?action=solana-action:${encodeURIComponent(
+                              `${origin}/api/actions/pay/${activeInvoice.id}`
+                            )}`
+                          )
+                        }
+                        className="sapa-btn-accent px-4 py-2.5 text-xs"
+                      >
+                        {copiedKey === "blink" ? (
+                          <Check className="h-4 w-4 text-[#156141]" />
+                        ) : (
+                          <Zap className="h-4 w-4" />
+                        )}
+                        {copiedKey === "blink" ? "Blink URL Copied" : "Copy Solana Blink"}
+                      </button>
+                    </div>
+                  </>
+                )}
               </section>
             ) : (
               <section className="sapa-card-soft p-6 text-sm text-[#655F56]">
@@ -366,46 +423,87 @@ export default function PayPage() {
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    {invoices.map((inv) => (
-                      <div
-                        key={inv.id}
-                        className="sapa-card-soft flex items-center justify-between gap-3 p-4 transition hover:border-[#1B4332]/35"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setActiveInvoice(inv)}
-                          className="min-w-0 flex-1 cursor-pointer text-left"
+                    {invoices.map((inv) => {
+                      const selected = activeInvoice?.id === inv.id;
+                      return (
+                        <div
+                          key={inv.id}
+                          className={cn(
+                            "sapa-card-soft flex items-center justify-between gap-3 p-4 transition hover:border-[#1B4332]/35",
+                            selected && "border-[#1B4332]/50 bg-[#E3F1E9]/30"
+                          )}
                         >
-                          <p className="truncate text-sm font-bold text-[#181613]">
-                            {inv.title}
-                          </p>
-                          <p className="font-mono-num text-xs text-[#655F56]">
-                            {formatFiat(inv.fiatAmount, inv.fiatCurrency)} ·{" "}
-                            {inv.usdcAmount.toFixed(2)} USDC
-                          </p>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveInvoice(inv);
+                              if (typeof window !== "undefined") {
+                                window.scrollTo({ top: 0, behavior: "smooth" });
+                              }
+                            }}
+                            className="min-w-0 flex-1 cursor-pointer text-left"
+                          >
+                            <p className="truncate text-sm font-bold text-[#181613]">
+                              {inv.title}
+                            </p>
+                            <p className="font-mono-num text-xs text-[#655F56]">
+                              {formatFiat(inv.fiatAmount, inv.fiatCurrency)} ·{" "}
+                              {inv.usdcAmount.toFixed(2)} USDC
+                            </p>
+                          </button>
 
-                        <div className="flex shrink-0 items-center gap-2">
-                          <span
-                            className={cn(
-                              "rounded-full px-2.5 py-1 text-[11px] font-bold",
-                              inv.status === "PAID"
-                                ? "bg-[#E3F1E9] text-[#156141]"
-                                : "bg-[#F8ECD6] text-[#9A5B13]"
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "rounded-full px-2.5 py-1 text-[11px] font-bold",
+                                inv.status === "PAID"
+                                  ? "bg-[#E3F1E9] text-[#156141]"
+                                  : inv.status === "CANCELLED"
+                                  ? "bg-[#F7E2E0] text-[#A62626]"
+                                  : "bg-[#F8ECD6] text-[#9A5B13]"
+                              )}
+                            >
+                              {inv.status}
+                            </span>
+
+                            {inv.status === "PENDING" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void copyText(`row-${inv.id}`, `${origin}/pay/${inv.id}`)
+                                  }
+                                  className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-[#EAE2D3] text-[#181613] transition hover:bg-[#E5DEC9]"
+                                  aria-label={`Copy link for ${inv.title}`}
+                                  title="Copy checkout link"
+                                >
+                                  {copiedKey === `row-${inv.id}` ? (
+                                    <Check className="h-3.5 w-3.5 text-[#156141]" />
+                                  ) : (
+                                    <Copy className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={cancellingId === inv.id}
+                                  onClick={() => void handleCancelInvoice(inv.id)}
+                                  className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-[#F7E2E0] text-[#A62626] transition hover:bg-[#A62626] hover:text-[#FBF9F4] disabled:opacity-50"
+                                  aria-label={`Cancel invoice ${inv.title}`}
+                                  title="Cancel invoice"
+                                >
+                                  {cancellingId === inv.id ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <XCircle className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </>
                             )}
-                          >
-                            {inv.status}
-                          </span>
-                          <Link
-                            href={`/pay/${inv.id}`}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#EAE2D3] text-[#181613] transition hover:bg-[#E5DEC9]"
-                            aria-label={`Open invoice ${inv.title}`}
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </Link>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>

@@ -57,6 +57,17 @@ export async function GET(
       });
     }
 
+    if (inv.status === "CANCELLED") {
+      return actionsJson({
+        type: "action",
+        icon: `${origin}/brand/sapa-icon-512.png`,
+        title: `Cancelled: ${inv.title}`,
+        description: "This SAPA invoice was cancelled by its creator and can no longer be paid.",
+        label: "Invoice Cancelled",
+        disabled: true,
+      });
+    }
+
     const currencyName = isSupportedCurrency(inv.fiatCurrency)
       ? CURRENCY_MAP[inv.fiatCurrency].code
       : inv.fiatCurrency;
@@ -118,6 +129,9 @@ export async function POST(
     }
     if (inv.status === "PAID") {
       return actionsJson({ message: "Invoice has already been paid." }, 409);
+    }
+    if (inv.status === "CANCELLED") {
+      return actionsJson({ message: "This invoice was cancelled by its creator." }, 409);
     }
 
     const usdcRaw = BigInt(Math.round(inv.usdcAmount * 10 ** USDC_DECIMALS));

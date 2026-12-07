@@ -7,6 +7,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import {
   AlertCircle,
   BadgeCheck,
+  Loader2,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -37,6 +38,20 @@ type MarketTab = "watchlist" | "tokens" | "stocks" | "commodities";
 type TokenMode = "trending" | "top_traded";
 type StockClassFilter = "all" | "equity" | "etf";
 type CommodityIssuerFilter = "all" | "ondo" | "xstocks";
+
+interface GlobalSolanaSearchResult {
+  mint: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  verified: boolean;
+  poolName: string;
+  poolCreatedAt: string | null;
+  priceUsd: number | null;
+  priceChange24hPct: number | null;
+  liquidityUsd: number | null;
+  volume24hUsd: number | null;
+}
 
 const TIMEFRAMES: Array<{ key: TimeframeKey; label: string }> = [
   { key: "h24", label: "24h" },
@@ -104,6 +119,11 @@ function MarketsInner() {
   const [tabError, setTabError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [togglingMint, setTogglingMint] = useState<string | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+
+  const [globalResults, setGlobalResults] = useState<GlobalSolanaSearchResult[]>([]);
+  const [searchingGlobal, setSearchingGlobal] = useState(false);
+  const [globalSearchQueryDone, setGlobalSearchQueryDone] = useState("");
 
   const [tradeModal, setTradeModal] = useState<{
     asset: TradeAssetTarget;
@@ -175,11 +195,16 @@ function MarketsInner() {
       const res = await fetch(`/api/markets/tokens?mode=${mode}`, {
         cache: force ? "no-store" : "default",
       });
-      const json = (await res.json()) as { tokens?: MarketTokenItem[]; error?: string };
+      const json = (await res.json()) as {
+        updatedAt?: string;
+        tokens?: MarketTokenItem[];
+        error?: string;
+      };
       if (!res.ok || !json.tokens) {
         throw new Error(json.error || "Could not load Solana market tokens.");
       }
       setTokens(json.tokens);
+      setLastUpdatedAt(json.updatedAt || new Date().toISOString());
       writeClientCache(cacheKey, json.tokens, 90_000);
     } catch (err) {
       setTabError(err instanceof Error ? err.message : "Failed to load tokens.");
@@ -204,11 +229,16 @@ function MarketsInner() {
       const res = await fetch("/api/stocks", {
         cache: force ? "no-store" : "default",
       });
-      const json = (await res.json()) as { stocks?: TokenizedStockItem[]; error?: string };
+      const json = (await res.json()) as {
+        updatedAt?: string;
+        stocks?: TokenizedStockItem[];
+        error?: string;
+      };
       if (!res.ok || !json.stocks) {
         throw new Error(json.error || "Could not load Solana tokenized stocks.");
       }
       setStocks(json.stocks);
+      setLastUpdatedAt(json.updatedAt || new Date().toISOString());
       writeClientCache(cacheKey, json.stocks, 180_000);
     } catch (err) {
       setTabError(err instanceof Error ? err.message : "Failed to load stocks.");
@@ -234,6 +264,7 @@ function MarketsInner() {
         cache: force ? "no-store" : "default",
       });
       const json = (await res.json()) as {
+        updatedAt?: string;
         commodities?: MarketCommodityItem[];
         error?: string;
       };
@@ -241,6 +272,7 @@ function MarketsInner() {
         throw new Error(json.error || "Could not load Solana tokenized commodities.");
       }
       setCommodities(json.commodities);
+      setLastUpdatedAt(json.updatedAt || new Date().toISOString());
       writeClientCache(cacheKey, json.commodities, 180_000);
     } catch (err) {
       setTabError(err instanceof Error ? err.message : "Failed to load commodities.");
@@ -275,6 +307,51 @@ function MarketsInner() {
     loadCommodities,
     refreshWalletState,
   ]);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      if (tradeModal) return;
+      if (activeTab === "tokens") void loadTokens(tokenMode, true);
+      else if (activeTab === "stocks") void loadStocks(true);
+      else if (activeTab === "commodities") void loadCommodities(true);
+    }, 120_000);
+    return () => clearInterval(id);
+  }, [activeTab, loadCommodities, loadStocks, loadTokens, tokenMode, tradeModal]);
+
+  const trimmedQuery = searchQuery.trim();
+  const isMintSearch = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(trimmedQuery);
+
+  useEffect(() => {
+    if (trimmedQuery.length < 2 || isMintSearch) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setSearchingGlobal(true);
+      try {
+        const res = await fetch(
+          `/api/tokens/search?q=${encodeURIComponent(trimmedQuery)}`
+        );
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as { results?: GlobalSolanaSearchResult[] };
+        if (!cancelled) {
+          setGlobalResults(json.results || []);
+          setGlobalSearchQueryDone(trimmedQuery);
+        }
+      } catch {
+        // Ignore silent background search failures
+      } finally {
+        if (!cancelled) setSearchingGlobal(false);
+      }
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isMintSearch, trimmedQuery]);
 
   const holdingsByMint = useMemo(() => {
     const map = new Map<string, WalletHolding>();
@@ -339,8 +416,7 @@ function MarketsInner() {
   const toPrice = (usd: number | null | undefined) =>
     usd !== null && usd !== undefined ? formatTokenPrice(usd * fx, currency) : "—";
 
-  const q = searchQuery.trim().toLowerCase();
-  const isMintSearch = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(searchQuery.trim());
+  const q = trimmedQuery.toLowerCase();
 
   const filteredTokens = tokens.filter(
     (t) =>
@@ -443,18 +519,24 @@ function MarketsInner() {
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={loadingTab}
-            aria-label="Refresh market feed"
-            className="mb-2 inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] transition hover:text-[#181613]"
-          >
-            <RefreshCw className={cn("h-3.5 w-3.5", loadingTab && "animate-spin")} />
-          </button>
+          <div className="mb-2 flex shrink-0 items-center gap-2">
+            <span className="hidden items-center gap-1.5 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] px-2.5 py-1 text-[10px] font-bold text-[#156141] sm:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#156141]" />
+              Live{lastUpdatedAt ? ` · ${new Date(lastUpdatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}
+            </span>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={loadingTab}
+              aria-label="Refresh market feed"
+              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] transition hover:text-[#181613]"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", loadingTab && "animate-spin")} />
+            </button>
+          </div>
         </div>
 
-        {/* Search + Mint shortcut */}
+        {/* Search + Mint / Global CoinGecko Search */}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="sapa-input flex flex-1 items-center gap-2 bg-[#FBF9F4] px-3.5">
             <Search className="h-4 w-4 shrink-0 text-[#655F56]" />
@@ -462,20 +544,142 @@ function MarketsInner() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter ticker, stock, commodity, or paste Solana mint..."
+              placeholder="Search any Solana token on CoinGecko, stock, commodity, or paste mint..."
               className="min-w-0 flex-1 bg-transparent py-2 text-xs text-[#181613] outline-none"
             />
+            {searchingGlobal && (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#1B4332]" />
+            )}
           </div>
           {isMintSearch && (
-            <Link
-              href={`/guard?mint=${encodeURIComponent(searchQuery.trim())}`}
-              className="sapa-btn-primary px-4 py-2 text-xs"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Scan Mint in SAPA Swap
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link
+                href={`/markets/${encodeURIComponent(trimmedQuery)}`}
+                className="sapa-btn-primary px-4 py-2 text-xs"
+              >
+                View Details
+              </Link>
+              <Link
+                href={`/guard?mint=${encodeURIComponent(trimmedQuery)}`}
+                className="sapa-btn-secondary px-4 py-2 text-xs"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-[#1B4332]" />
+                Shield Scan
+              </Link>
+            </div>
           )}
         </div>
+
+        {/* Live Global CoinGecko Solana Search Results */}
+        {trimmedQuery.length >= 2 && !isMintSearch && (
+          <section className="sapa-card overflow-hidden border-[#1B4332]/25">
+            <div className="flex items-center justify-between border-b border-[#E5DEC9] bg-[#E3F1E9]/45 px-3 py-2 text-[11px] font-bold text-[#1B4332] sm:px-5">
+              <span>All Solana Tokens (CoinGecko Search)</span>
+              <span className="font-mono-num">
+                {searchingGlobal && globalSearchQueryDone !== trimmedQuery
+                  ? "Searching..."
+                  : `${globalResults.length} found`}
+              </span>
+            </div>
+
+            {searchingGlobal && globalSearchQueryDone !== trimmedQuery && globalResults.length === 0 ? (
+              <div className="space-y-2 p-4">
+                <div className="h-11 animate-pulse rounded-xl bg-[#EAE2D3]/60" />
+                <div className="h-11 animate-pulse rounded-xl bg-[#EAE2D3]/60" />
+              </div>
+            ) : globalResults.length === 0 && globalSearchQueryDone === trimmedQuery ? (
+              <p className="p-4 text-center text-xs text-[#655F56]">
+                No CoinGecko-indexed Solana tokens matched &ldquo;{trimmedQuery}&rdquo;. Paste
+                the exact mint address to inspect any newly launched pool.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#E5DEC9]/70">
+                {globalResults.map((r) => {
+                  const starred = starredMints.has(r.mint);
+                  return (
+                    <div
+                      key={`search-${r.mint}`}
+                      onClick={() =>
+                        router.push(`/markets/${encodeURIComponent(r.mint)}?kind=token`)
+                      }
+                      className="grid cursor-pointer grid-cols-[minmax(0,1.4fr)_minmax(0,0.9fr)_minmax(0,0.85fr)] items-center gap-2 px-3 py-2.5 transition hover:bg-[#F4EFE6]/70 sm:px-5"
+                    >
+                      <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+                        <button
+                          type="button"
+                          disabled={togglingMint === r.mint}
+                          aria-label={starred ? `Remove ${r.symbol} from watchlist` : `Star ${r.symbol}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void toggleStar({
+                              mint: r.mint,
+                              kind: "token",
+                              symbol: r.symbol,
+                              name: r.name,
+                              imageUrl: r.imageUrl,
+                            });
+                          }}
+                          className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#655F56] transition hover:bg-[#EAE2D3]"
+                        >
+                          <Star
+                            className={cn(
+                              "h-4 w-4",
+                              starred ? "fill-[#F4C95D] text-[#D99B16]" : "text-[#655F56]/70"
+                            )}
+                          />
+                        </button>
+
+                        {r.imageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={r.imageUrl}
+                            alt={r.symbol}
+                            className="h-8 w-8 shrink-0 rounded-full border border-[#E5DEC9] bg-[#F4EFE6] object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EAE2D3] text-[10px] font-bold text-[#181613]">
+                            {r.symbol.slice(0, 3)}
+                          </div>
+                        )}
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1">
+                            <span className="truncate text-xs font-extrabold text-[#181613] sm:text-sm">
+                              {r.symbol}
+                            </span>
+                            {r.verified && (
+                              <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-[#156141]" />
+                            )}
+                          </div>
+                          <p className="truncate text-[11px] text-[#655F56]">
+                            {r.name}
+                            {r.poolCreatedAt ? ` · ${formatCompactAge(r.poolCreatedAt)}` : ""}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <p className="font-mono-num text-xs font-bold text-[#181613] sm:text-sm">
+                          {toPrice(r.priceUsd)}
+                        </p>
+                        <ChangePctLabel pct={r.priceChange24hPct} />
+                      </div>
+
+                      <div className="text-right">
+                        <p className="font-mono-num text-xs font-bold text-[#181613] sm:text-sm">
+                          {r.volume24hUsd !== null ? formatCompactUsd(r.volume24hUsd) : "—"}
+                        </p>
+                        <p className="font-mono-num text-[11px] text-[#655F56]">
+                          {r.liquidityUsd !== null ? formatCompactUsd(r.liquidityUsd) : "—"}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
         {notice && (
           <div className="rounded-2xl border border-[#F4C95D] bg-[#FBF3DC] px-4 py-2.5 text-xs font-semibold text-[#181613]">

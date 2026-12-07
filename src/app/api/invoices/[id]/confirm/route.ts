@@ -43,6 +43,13 @@ export async function POST(
       return NextResponse.json({ error: "Invoice not found." }, { status: 404 });
     }
 
+    if (existing.status === "CANCELLED") {
+      return NextResponse.json(
+        { error: "This invoice was cancelled by its creator." },
+        { status: 409 }
+      );
+    }
+
     if (existing.status === "PAID") {
       return NextResponse.json({
         invoice: {

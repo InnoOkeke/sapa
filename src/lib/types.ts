@@ -209,7 +209,7 @@ export interface InvoiceRecord {
   fiatAmount: number;
   usdcAmount: number;
   fxRateAtCreation: number;
-  status: "PENDING" | "PAID";
+  status: "PENDING" | "PAID" | "CANCELLED";
   paidTxSignature: string | null;
   paidByWallet: string | null;
   paidTokenMint: string | null;

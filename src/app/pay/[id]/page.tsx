@@ -1,8 +1,21 @@
 "use client";
 
+import Link from "next/link";
 import { Suspense, use, useCallback, useEffect, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { AlertCircle, CheckCircle2, ChevronDown, ExternalLink, Loader2, ShieldAlert } from "lucide-react";
+import {
+  AlertCircle,
+  Ban,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Copy,
+  ExternalLink,
+  Loader2,
+  ShieldAlert,
+  XCircle,
+  Zap,
+} from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { signAndSendBase64Transaction } from "@/lib/client-solana";
 import { formatFiat } from "@/lib/currencies";
@@ -43,6 +56,8 @@ function InvoiceCheckoutInner({
   const [loadingWallet, setLoadingWallet] = useState(false);
   const [loadingQuote, setLoadingQuote] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
 
@@ -154,7 +169,7 @@ function InvoiceCheckoutInner({
       }
     });
 
-    return () => {
+  return () => {
       cancelled = true;
     };
   }, [invoice, selectedHolding]);
@@ -245,6 +260,35 @@ function InvoiceCheckoutInner({
     }
   };
 
+  const isCreator = Boolean(
+    connected && publicKey && invoice && publicKey.toBase58() === invoice.creatorWallet
+  );
+
+  const handleCancel = async () => {
+    if (!invoice || !publicKey) return;
+    setCancelling(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/invoices/${encodeURIComponent(invoice.id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          creatorWallet: publicKey.toBase58(),
+          action: "cancel",
+        }),
+      });
+      const json = (await res.json()) as { invoice?: InvoiceRecord; error?: string };
+      if (!res.ok || !json.invoice) {
+        throw new Error(json.error || "Could not cancel invoice.");
+      }
+      setInvoice(json.invoice);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to cancel invoice.");
+    } finally {
+      setCancelling(false);
+    }
+  };
+
   return (
     <AppShell
       title="SAPA Checkout"
@@ -271,6 +315,8 @@ function InvoiceCheckoutInner({
                     "rounded-full px-3 py-1 text-xs font-bold",
                     invoice.status === "PAID"
                       ? "bg-[#E3F1E9] text-[#156141]"
+                      : invoice.status === "CANCELLED"
+                      ? "bg-[#F7E2E0] text-[#A62626]"
                       : "bg-[#F8ECD6] text-[#9A5B13]"
                   )}
                 >
@@ -323,6 +369,100 @@ function InvoiceCheckoutInner({
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 )}
+              </section>
+            ) : invoice.status === "CANCELLED" ? (
+              <section className="sapa-card border-[#A62626]/30 bg-[#F7E2E0]/70 p-6">
+                <div className="flex items-center gap-2 text-[#A62626]">
+                  <Ban className="h-6 w-6" />
+                  <h3 className="font-display text-xl font-bold">Invoice Cancelled</h3>
+                </div>
+                <p className="mt-2 text-sm text-[#181613]">
+                  This invoice was cancelled by its creator and no longer accepts payments.
+                </p>
+                <Link href="/pay" className="sapa-btn-secondary mt-4 inline-flex px-4 py-2 text-xs">
+                  Back to Invoices
+                </Link>
+              </section>
+            ) : isCreator ? (
+              <section className="sapa-card space-y-4 p-6">
+                <div>
+                  <span className="rounded-full bg-[#E3F1E9] px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#156141]">
+                    Creator View
+                  </span>
+                  <h3 className="font-display mt-2 text-lg font-bold text-[#181613]">
+                    This is your invoice
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[#655F56]">
+                    You are connected with the wallet that created this invoice. Share the link
+                    or Solana Blink with your client, or cancel it below.
+                  </p>
+                </div>
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(window.location.href);
+                      setCopiedKey("link");
+                      setTimeout(() => setCopiedKey(null), 1800);
+                    }}
+                    className="sapa-btn-secondary px-4 py-2.5 text-xs"
+                  >
+                    {copiedKey === "link" ? (
+                      <Check className="h-4 w-4 text-[#156141]" />
+                    ) : (
+                      <Copy className="h-4 w-4" />
+                    )}
+                    {copiedKey === "link" ? "Link Copied" : "Copy Checkout Link"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const origin = window.location.origin;
+                      await navigator.clipboard.writeText(
+                        `${origin}/blink?action=solana-action:${encodeURIComponent(
+                          `${origin}/api/actions/pay/${invoice.id}`
+                        )}`
+                      );
+                      setCopiedKey("blink");
+                      setTimeout(() => setCopiedKey(null), 1800);
+                    }}
+                    className="sapa-btn-accent px-4 py-2.5 text-xs"
+                  >
+                    {copiedKey === "blink" ? (
+                      <Check className="h-4 w-4 text-[#156141]" />
+                    ) : (
+                      <Zap className="h-4 w-4" />
+                    )}
+                    {copiedKey === "blink" ? "Blink Copied" : "Copy Solana Blink"}
+                  </button>
+                </div>
+
+                {error && (
+                  <p className="rounded-2xl bg-[#F7E2E0] p-3 text-xs text-[#A62626]">
+                    {error}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5 border-t border-[#E5DEC9] pt-4">
+                  <button
+                    type="button"
+                    disabled={cancelling}
+                    onClick={() => void handleCancel()}
+                    className="inline-flex min-h-[40px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#A62626]/35 bg-[#F7E2E0] px-4 py-2 text-xs font-bold text-[#A62626] transition hover:bg-[#A62626] hover:text-[#FBF9F4] disabled:opacity-50"
+                  >
+                    {cancelling ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <XCircle className="h-3.5 w-3.5" />
+                    )}
+                    {cancelling ? "Cancelling..." : "Cancel Invoice"}
+                  </button>
+                  <Link href="/pay" className="sapa-btn-secondary min-h-[40px] px-4 py-2 text-xs">
+                    Manage Invoices
+                  </Link>
+                </div>
               </section>
             ) : !connected ? (
               <section className="sapa-card-soft p-6 text-center">
