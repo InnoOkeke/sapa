@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import {
   ArrowLeftRight,
   Check,
@@ -14,6 +13,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { markExplicitWalletDisconnect } from "@/components/providers/SolanaWalletProvider";
+import { WalletPickerModal } from "@/components/wallet/WalletPickerModal";
 import { cn, shortenAddress } from "@/lib/utils";
 
 const subscribe = () => () => {};
@@ -27,8 +27,8 @@ const getServerSnapshot = () => false;
 export function WalletConnectButton() {
   const mounted = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
   const { publicKey, wallet, connected, connecting, disconnect } = useWallet();
-  const { setVisible } = useWalletModal();
 
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -72,32 +72,38 @@ export function WalletConnectButton() {
 
   if (connecting) {
     return (
-      <button
-        type="button"
-        onClick={() => {
-          void disconnect().catch(() => {});
-          setVisible(true);
-        }}
-        title="Tap to switch wallet or retry connection"
-        className="sapa-btn-primary h-10 min-h-[40px] px-4 text-xs opacity-90 sm:text-[13px]"
-      >
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        <span>Connecting...</span>
-      </button>
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            void disconnect().catch(() => {});
+            setPickerOpen(true);
+          }}
+          title="Tap to switch wallet or retry connection"
+          className="sapa-btn-primary h-10 min-h-[40px] px-4 text-xs opacity-90 sm:text-[13px]"
+        >
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <span>Connecting...</span>
+        </button>
+        <WalletPickerModal open={pickerOpen} onClose={() => setPickerOpen(false)} />
+      </>
     );
   }
 
   if (!connected || !publicKey) {
     return (
-      <button
-        type="button"
-        onClick={() => setVisible(true)}
-        className="sapa-btn-primary h-10 min-h-[40px] px-4 text-xs sm:text-[13px]"
-      >
-        <Wallet className="h-3.5 w-3.5" />
-        <span className="sm:hidden">Connect</span>
-        <span className="hidden sm:inline">Connect Wallet</span>
-      </button>
+      <>
+        <button
+          type="button"
+          onClick={() => setPickerOpen(true)}
+          className="sapa-btn-primary h-10 min-h-[40px] px-4 text-xs sm:text-[13px]"
+        >
+          <Wallet className="h-3.5 w-3.5" />
+          <span className="sm:hidden">Connect</span>
+          <span className="hidden sm:inline">Connect Wallet</span>
+        </button>
+        <WalletPickerModal open={pickerOpen} onClose={() => setPickerOpen(false)} />
+      </>
     );
   }
 
@@ -181,7 +187,7 @@ export function WalletConnectButton() {
             role="menuitem"
             onClick={() => {
               setMenuOpen(false);
-              setVisible(true);
+              setPickerOpen(true);
             }}
             className="flex w-full cursor-pointer items-center gap-2.5 rounded-2xl px-3 py-2.5 text-xs font-semibold text-[#181613] transition hover:bg-[#EAE2D3]/70"
           >
@@ -206,6 +212,8 @@ export function WalletConnectButton() {
           </button>
         </div>
       )}
+
+      <WalletPickerModal open={pickerOpen} onClose={() => setPickerOpen(false)} />
     </div>
   );
 }

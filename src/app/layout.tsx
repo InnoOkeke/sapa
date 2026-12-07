@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { CurrencyProvider } from "@/components/providers/CurrencyProvider";
 import { SolanaWalletProvider } from "@/components/providers/SolanaWalletProvider";
@@ -25,11 +25,22 @@ const jetbrains = localFont({
   display: "swap",
 });
 
+export const viewport: Viewport = {
+  themeColor: "#1B4332",
+  width: "device-width",
+  initialScale: 1,
+};
+
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"),
   title: "SAPA — Plain-English Solana Money for Global Freelancers",
   description:
     "Get paid in any token, verify any Solana coin before you swap, save in live tokenized stocks, and export timestamped tax receipts — in your local currency.",
+  appleWebApp: {
+    capable: true,
+    title: "SAPA",
+    statusBarStyle: "default",
+  },
   openGraph: {
     title: "SAPA — Plain-English Solana Money for Global Freelancers",
     description:

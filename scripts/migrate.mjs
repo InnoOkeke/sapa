@@ -85,6 +85,9 @@ const statements = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_price_alerts_wallet_created ON price_alerts (wallet_address, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_price_alerts_status ON price_alerts (status, created_at DESC)`,
+  `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS due_at timestamptz`,
+  `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS recurrence_interval text NOT NULL DEFAULT 'none'`,
+  `ALTER TABLE invoices ADD COLUMN IF NOT EXISTS last_reminded_at timestamptz`,
 ];
 
 for (const statement of statements) {

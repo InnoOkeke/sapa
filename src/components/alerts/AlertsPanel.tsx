@@ -203,9 +203,21 @@ export function AlertsPanel({
               )}
             </div>
             <p className="text-[11px] leading-relaxed text-[#655F56]">
-              Message <span className="font-semibold text-[#181613]">@userinfobot</span> or
-              your SAPA bot with <code className="font-mono-num">/start</code>, then paste your
-              Chat ID below. Alerts are checked every 5 minutes by Cloudflare Cron.
+              {telegram?.botUsername ? (
+                <>
+                  Tap <span className="font-semibold text-[#181613]">Open Bot</span> to link{" "}
+                  <span className="font-semibold text-[#1B4332]">@{telegram.botUsername}</span>{" "}
+                  in one click, or send <code className="font-mono-num">/start</code> and paste
+                  your Chat ID below.
+                </>
+              ) : (
+                <>
+                  Message <span className="font-semibold text-[#181613]">@userinfobot</span> or
+                  your SAPA bot with <code className="font-mono-num">/start</code>, then paste
+                  your Chat ID below.
+                </>
+              )}{" "}
+              Alerts are checked every 5 minutes by Cloudflare Cron.
             </p>
             <div className="flex items-center gap-2">
               <input

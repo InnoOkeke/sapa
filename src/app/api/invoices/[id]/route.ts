@@ -8,12 +8,15 @@ import { isValidSolanaAddress } from "@/lib/server/solana";
 
 const PatchInvoiceSchema = z.object({
   creatorWallet: z.string().refine(isValidSolanaAddress, "Invalid Solana creator wallet."),
-  action: z.literal("cancel"),
+  action: z.enum(["cancel", "remind"]),
 });
 
 function serializeInvoice(row: typeof invoices.$inferSelect) {
   return {
     ...row,
+    dueAt: row.dueAt ? row.dueAt.toISOString() : null,
+    recurrenceInterval: row.recurrenceInterval || "none",
+    lastRemindedAt: row.lastRemindedAt ? row.lastRemindedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
     paidAt: row.paidAt ? row.paidAt.toISOString() : null,
   };
@@ -72,9 +75,26 @@ export async function PATCH(
 
     if (existing.creatorWallet !== parsed.data.creatorWallet) {
       return NextResponse.json(
-        { error: "Only the wallet that created this invoice can cancel it." },
+        { error: "Only the wallet that created this invoice can update it." },
         { status: 403 }
       );
+    }
+
+    if (parsed.data.action === "remind") {
+      if (existing.status === "PAID" || existing.status === "CANCELLED") {
+        return NextResponse.json(
+          { error: `Cannot send reminder for a ${existing.status.toLowerCase()} invoice.` },
+          { status: 409 }
+        );
+      }
+
+      const [updated] = await db
+        .update(invoices)
+        .set({ lastRemindedAt: new Date() })
+        .where(eq(invoices.id, id))
+        .returning();
+
+      return NextResponse.json({ invoice: serializeInvoice(updated) });
     }
 
     if (existing.status === "PAID") {

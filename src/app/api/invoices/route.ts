@@ -13,11 +13,19 @@ const CreateInvoiceSchema = z.object({
   clientName: z.string().trim().max(80).optional().nullable(),
   fiatCurrency: z.string().refine(isSupportedCurrency, "Unsupported fiat currency."),
   fiatAmount: z.number().positive("Amount must be greater than 0.").max(1_000_000_000),
+  dueInDays: z.number().int().min(0).max(365).optional().nullable(),
+  recurrenceInterval: z
+    .enum(["none", "weekly", "biweekly", "monthly"])
+    .optional()
+    .default("none"),
 });
 
 function serializeInvoice(row: typeof invoices.$inferSelect) {
   return {
     ...row,
+    dueAt: row.dueAt ? row.dueAt.toISOString() : null,
+    recurrenceInterval: row.recurrenceInterval || "none",
+    lastRemindedAt: row.lastRemindedAt ? row.lastRemindedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
     paidAt: row.paidAt ? row.paidAt.toISOString() : null,
   };
@@ -64,7 +72,8 @@ export async function POST(req: Request) {
     );
   }
 
-  const { creatorWallet, title, clientName, fiatCurrency, fiatAmount } = parsed.data;
+  const { creatorWallet, title, clientName, fiatCurrency, fiatAmount, dueInDays, recurrenceInterval } =
+    parsed.data;
 
   try {
     const rates = await getMultiFiatRates();
@@ -85,6 +94,8 @@ export async function POST(req: Request) {
     }
 
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+    const dueAt =
+      dueInDays && dueInDays > 0 ? new Date(Date.now() + dueInDays * 86_400_000) : null;
     const db = getDb();
     const [created] = await db
       .insert(invoices)
@@ -97,6 +108,8 @@ export async function POST(req: Request) {
         fiatAmount,
         usdcAmount,
         fxRateAtCreation: usdcFiatRate,
+        dueAt,
+        recurrenceInterval,
         status: "PENDING",
       })
       .returning();

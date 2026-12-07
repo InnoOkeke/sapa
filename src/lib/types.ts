@@ -301,6 +301,9 @@ export interface InvoiceRecord {
   paidTokenSymbol: string | null;
   paidTokenAmount: number | null;
   paidFiatValue: number | null;
+  dueAt?: string | null;
+  recurrenceInterval?: "none" | "weekly" | "biweekly" | "monthly" | null;
+  lastRemindedAt?: string | null;
   createdAt: string;
   paidAt: string | null;
 }

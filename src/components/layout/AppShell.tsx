@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { Send, ShieldCheck, TrendingUp, Wallet } from "lucide-react";
 import { CoinGeckoBadge, SapaWordmark } from "@/components/icons/sapa-icons";
 import { CurrencySelector } from "@/components/layout/CurrencySelector";
+import { PwaInstallBanner } from "@/components/layout/PwaInstallBanner";
 import { WalletConnectButton } from "@/components/wallet/WalletConnectButton";
 import { cn } from "@/lib/utils";
 
@@ -134,6 +135,7 @@ export function AppShell({
           </div>
         )}
 
+        <PwaInstallBanner />
         {children}
 
         <footer className="mt-12 flex justify-center border-t border-[#E5DEC9]/70 pt-6">

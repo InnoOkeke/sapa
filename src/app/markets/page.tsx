@@ -15,18 +15,22 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
-  Wallet,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import {
   AssetTradeModal,
   type TradeAssetTarget,
 } from "@/components/markets/AssetTradeModal";
+import {
+  GlobalTokenSearchPanel,
+  type GlobalSolanaSearchResult,
+} from "@/components/markets/GlobalTokenSearchPanel";
+import { StockPegCompareTable } from "@/components/markets/StockPegCompareTable";
+import { WatchlistTabSection } from "@/components/markets/WatchlistTabSection";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
 import { formatCompactUsd, formatFiat, formatTokenPrice } from "@/lib/currencies";
 import {
-  evaluateStockPeg,
   filterAndSortCommodities,
   filterAndSortStocks,
   filterAndSortTokens,
@@ -52,20 +56,6 @@ type MarketTab = "watchlist" | "tokens" | "stocks" | "commodities";
 type TokenMode = "trending" | "top_traded" | "new_pools";
 type StockClassFilter = "all" | "equity" | "etf";
 type CommodityIssuerFilter = "all" | "ondo" | "xstocks";
-
-interface GlobalSolanaSearchResult {
-  mint: string;
-  symbol: string;
-  name: string;
-  imageUrl: string | null;
-  verified: boolean;
-  poolName: string;
-  poolCreatedAt: string | null;
-  priceUsd: number | null;
-  priceChange24hPct: number | null;
-  liquidityUsd: number | null;
-  volume24hUsd: number | null;
-}
 
 const TIMEFRAMES: Array<{ key: TimeframeKey; label: string }> = [
   { key: "h24", label: "24h" },
@@ -610,113 +600,16 @@ function MarketsInner() {
 
         {/* Live Global CoinGecko Solana Search Results */}
         {trimmedQuery.length >= 2 && !isMintSearch && (
-          <section className="sapa-card overflow-hidden border-[#1B4332]/25">
-            <div className="flex items-center justify-between border-b border-[#E5DEC9] bg-[#E3F1E9]/45 px-3 py-2 text-[11px] font-bold text-[#1B4332] sm:px-5">
-              <span>All Solana Tokens (CoinGecko Search)</span>
-              <span className="font-mono-num">
-                {searchingGlobal && globalSearchQueryDone !== trimmedQuery
-                  ? "Searching..."
-                  : `${globalResults.length} found`}
-              </span>
-            </div>
-
-            {searchingGlobal && globalSearchQueryDone !== trimmedQuery && globalResults.length === 0 ? (
-              <div className="space-y-2 p-4">
-                <div className="h-11 animate-pulse rounded-xl bg-[#EAE2D3]/60" />
-                <div className="h-11 animate-pulse rounded-xl bg-[#EAE2D3]/60" />
-              </div>
-            ) : globalResults.length === 0 && globalSearchQueryDone === trimmedQuery ? (
-              <p className="p-4 text-center text-xs text-[#655F56]">
-                No CoinGecko-indexed Solana tokens matched &ldquo;{trimmedQuery}&rdquo;. Paste
-                the exact mint address to inspect any newly launched pool.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#E5DEC9]/70">
-                {globalResults.map((r) => {
-                  const starred = starredMints.has(r.mint);
-                  return (
-                    <div
-                      key={`search-${r.mint}`}
-                      onClick={() =>
-                        router.push(`/markets/${encodeURIComponent(r.mint)}?kind=token`)
-                      }
-                      className="grid cursor-pointer grid-cols-[minmax(0,1.4fr)_minmax(0,0.9fr)_minmax(0,0.85fr)] items-center gap-2 px-3 py-2.5 transition hover:bg-[#F4EFE6]/70 sm:px-5"
-                    >
-                      <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
-                        <button
-                          type="button"
-                          disabled={togglingMint === r.mint}
-                          aria-label={starred ? `Remove ${r.symbol} from watchlist` : `Star ${r.symbol}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void toggleStar({
-                              mint: r.mint,
-                              kind: "token",
-                              symbol: r.symbol,
-                              name: r.name,
-                              imageUrl: r.imageUrl,
-                            });
-                          }}
-                          className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#655F56] transition hover:bg-[#EAE2D3]"
-                        >
-                          <Star
-                            className={cn(
-                              "h-4 w-4",
-                              starred ? "fill-[#F4C95D] text-[#D99B16]" : "text-[#655F56]/70"
-                            )}
-                          />
-                        </button>
-
-                        {r.imageUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={r.imageUrl}
-                            alt={r.symbol}
-                            className="h-8 w-8 shrink-0 rounded-full border border-[#E5DEC9] bg-[#F4EFE6] object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EAE2D3] text-[10px] font-bold text-[#181613]">
-                            {r.symbol.slice(0, 3)}
-                          </div>
-                        )}
-
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1">
-                            <span className="truncate text-xs font-extrabold text-[#181613] sm:text-sm">
-                              {r.symbol}
-                            </span>
-                            {r.verified && (
-                              <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-[#156141]" />
-                            )}
-                          </div>
-                          <p className="truncate text-[11px] text-[#655F56]">
-                            {r.name}
-                            {r.poolCreatedAt ? ` · ${formatCompactAge(r.poolCreatedAt)}` : ""}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="text-right">
-                        <p className="font-mono-num text-xs font-bold text-[#181613] sm:text-sm">
-                          {toPrice(r.priceUsd)}
-                        </p>
-                        <ChangePctLabel pct={r.priceChange24hPct} />
-                      </div>
-
-                      <div className="text-right">
-                        <p className="font-mono-num text-xs font-bold text-[#181613] sm:text-sm">
-                          {r.volume24hUsd !== null ? formatCompactUsd(r.volume24hUsd) : "—"}
-                        </p>
-                        <p className="font-mono-num text-[11px] text-[#655F56]">
-                          {r.liquidityUsd !== null ? formatCompactUsd(r.liquidityUsd) : "—"}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+          <GlobalTokenSearchPanel
+            trimmedQuery={trimmedQuery}
+            searchingGlobal={searchingGlobal}
+            globalSearchQueryDone={globalSearchQueryDone}
+            globalResults={globalResults}
+            starredMints={starredMints}
+            togglingMint={togglingMint}
+            onToggleStar={toggleStar}
+            toPrice={toPrice}
+          />
         )}
 
         {notice && (
@@ -1138,76 +1031,12 @@ function MarketsInner() {
         {/* TAB 2: STOCKS */}
         {activeTab === "stocks" && (
           <div className="space-y-4">
-            {showStockCompare && filteredStocks.length > 0 && (
-              <section className="sapa-card overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5DEC9] bg-[#E3F1E9]/45 px-3 py-2.5 text-xs font-bold text-[#1B4332] sm:px-5">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Scale className="h-3.5 w-3.5" />
-                    Stock vs Token Peg Compare ({usMarketStatus.shortLabel})
-                  </span>
-                  <span className="text-[11px] font-normal text-[#655F56]">
-                    {usMarketStatus.detail}
-                  </span>
-                </div>
-                <div className="grid grid-cols-[minmax(0,1.15fr)_minmax(0,0.8fr)_minmax(0,0.8fr)_auto] items-center gap-2 border-b border-[#E5DEC9] bg-[#EAE2D3]/35 px-3 py-2 text-[11px] font-bold text-[#655F56] sm:px-5">
-                  <span>Stock / Token</span>
-                  <span className="text-right">Real-World</span>
-                  <span className="text-right">Solana DEX</span>
-                  <span className="text-right">Spread</span>
-                </div>
-                <div className="divide-y divide-[#E5DEC9]/70">
-                  {filteredStocks.map((stock) => {
-                    const peg = evaluateStockPeg({
-                      onchainPriceUsd: stock.onchainPriceUsd,
-                      referencePriceUsd: stock.referencePriceUsd,
-                      spreadPct: stock.spreadPct,
-                      symbol: stock.symbol,
-                      referenceSymbol: stock.referenceSymbol,
-                      marketSession: usMarketStatus.session,
-                    });
-                    return (
-                      <div
-                        key={`cmp-${stock.id}`}
-                        onClick={() =>
-                          router.push(
-                            `/markets/${encodeURIComponent(stock.solanaMint)}?kind=stock`
-                          )
-                        }
-                        className="grid cursor-pointer grid-cols-[minmax(0,1.15fr)_minmax(0,0.8fr)_minmax(0,0.8fr)_auto] items-center gap-2 px-3 py-2.5 text-xs transition hover:bg-[#F4EFE6]/70 sm:px-5"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-extrabold text-[#181613]">
-                            {stock.referenceSymbol} → {stock.symbol}
-                          </p>
-                          <p className="truncate text-[10px] text-[#655F56]">{stock.issuer}</p>
-                        </div>
-                        <p className="font-mono-num text-right font-semibold text-[#655F56]">
-                          {toPrice(stock.referencePriceUsd)}
-                        </p>
-                        <p className="font-mono-num text-right font-bold text-[#181613]">
-                          {toPrice(stock.onchainPriceUsd)}
-                        </p>
-                        <span
-                          className={cn(
-                            "font-mono-num rounded-full px-2 py-0.5 text-[10px] font-bold",
-                            peg.tone === "green"
-                              ? "bg-[#E3F1E9] text-[#156141]"
-                              : peg.tone === "amber"
-                              ? "bg-[#F8ECD6] text-[#9A5B13]"
-                              : peg.tone === "red"
-                              ? "bg-[#F7E2E0] text-[#A62626]"
-                              : "bg-[#EAE2D3] text-[#655F56]"
-                          )}
-                        >
-                          {peg.spreadPct !== null
-                            ? `${peg.spreadPct >= 0 ? "+" : ""}${peg.spreadPct.toFixed(2)}%`
-                            : "—"}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
+            {showStockCompare && (
+              <StockPegCompareTable
+                stocks={filteredStocks}
+                usMarketStatus={usMarketStatus}
+                toPrice={toPrice}
+              />
             )}
 
             <section className="sapa-card overflow-hidden">
@@ -1527,171 +1356,16 @@ function MarketsInner() {
 
         {/* TAB 4: WATCHLIST (Neon Postgres) */}
         {activeTab === "watchlist" && (
-          <section className="sapa-card overflow-hidden">
-            {!walletAddress ? (
-              <div className="p-8 text-center">
-                <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EAE2D3] text-[#1B4332]">
-                  <Wallet className="h-5 w-5" />
-                </div>
-                <h2 className="font-display mt-3 text-lg font-bold text-[#181613]">
-                  Connect wallet to view your Watchlist
-                </h2>
-                <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[#655F56]">
-                  Your starred tokens, stocks, and commodities are saved to your wallet in
-                  Postgres so they follow you across devices.
-                </p>
-              </div>
-            ) : filteredWatchlist.length === 0 ? (
-              <div className="p-8 text-center">
-                <Star className="mx-auto h-8 w-8 fill-[#F4C95D]/50 text-[#D99B16]" />
-                <h2 className="font-display mt-3 text-lg font-bold text-[#181613]">
-                  Your Watchlist is empty
-                </h2>
-                <p className="mt-1 text-xs text-[#655F56]">
-                  Tap the star icon on any Token, Stock, or Commodity to keep an eye on it here.
-                </p>
-                <div className="mt-4 flex flex-wrap justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("tokens")}
-                    className="sapa-btn-primary px-4 py-2 text-xs"
-                  >
-                    Browse Tokens
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("stocks")}
-                    className="sapa-btn-secondary px-4 py-2 text-xs"
-                  >
-                    Browse Stocks
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_auto] items-center gap-2 border-b border-[#E5DEC9] bg-[#EAE2D3]/45 px-3 py-2.5 text-[11px] font-bold text-[#655F56] sm:px-5">
-                  <span>Asset</span>
-                  <span className="text-right">Price / 24h</span>
-                  <span className="text-right">Action</span>
-                </div>
-                <div className="divide-y divide-[#E5DEC9]/70">
-                  {filteredWatchlist.map((w) => {
-                    const held = holdingsByMint.get(w.mint) || null;
-                    const targetAsset: TradeAssetTarget = {
-                      mint: w.mint,
-                      symbol: w.symbol,
-                      name: w.name,
-                      imageUrl: w.imageUrl,
-                      decimals: w.decimals,
-                      priceUsd: w.priceUsd,
-                      kindLabel: w.kind === "commodity" ? "Commodity" : "Stock",
-                    };
-
-                    return (
-                      <div
-                        key={w.id}
-                        onClick={() =>
-                          router.push(`/markets/${encodeURIComponent(w.mint)}?kind=${w.kind}`)
-                        }
-                        className="grid cursor-pointer grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_auto] items-center gap-2 px-3 py-3 transition hover:bg-[#F4EFE6]/70 sm:px-5"
-                      >
-                        <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
-                          <button
-                            type="button"
-                            disabled={togglingMint === w.mint}
-                            aria-label={`Remove ${w.symbol} from watchlist`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void toggleStar({
-                                mint: w.mint,
-                                kind: w.kind,
-                                symbol: w.symbol,
-                                name: w.name,
-                                imageUrl: w.imageUrl,
-                              });
-                            }}
-                            className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-[#EAE2D3]"
-                          >
-                            <Star className="h-4 w-4 fill-[#F4C95D] text-[#D99B16]" />
-                          </button>
-
-                          {w.imageUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={w.imageUrl}
-                              alt={w.symbol}
-                              className="h-9 w-9 shrink-0 rounded-full border border-[#E5DEC9] bg-[#F4EFE6] object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#EAE2D3] text-[11px] font-bold text-[#181613]">
-                              {w.symbol.slice(0, 3)}
-                            </div>
-                          )}
-
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-xs font-extrabold text-[#181613] sm:text-sm">
-                                {w.symbol}
-                              </span>
-                              <span className="rounded-full bg-[#EAE2D3] px-1.5 py-0.5 text-[9px] font-bold capitalize text-[#655F56]">
-                                {w.kind}
-                              </span>
-                            </div>
-                            <p className="truncate text-[11px] text-[#655F56]">{w.name}</p>
-                          </div>
-                        </div>
-
-                        <div className="text-right">
-                          <p className="font-mono-num text-xs font-bold text-[#181613] sm:text-sm">
-                            {toPrice(w.priceUsd)}
-                          </p>
-                          <ChangePctLabel pct={w.change24hPct} />
-                        </div>
-
-                        <div className="flex shrink-0 items-center justify-end gap-1.5">
-                          {w.kind === "token" ? (
-                            <Link
-                              href={`/guard?mint=${encodeURIComponent(w.mint)}`}
-                              onClick={(e) => e.stopPropagation()}
-                              className="sapa-btn-primary min-h-[32px] px-3 py-1 text-[11px]"
-                            >
-                              <ShieldCheck className="h-3 w-3" />
-                              Swap
-                            </Link>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setTradeModal({ asset: targetAsset, side: "buy" });
-                                }}
-                                className="sapa-btn-primary min-h-[32px] px-3 py-1 text-[11px]"
-                              >
-                                Buy
-                              </button>
-                              {held && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setTradeModal({ asset: targetAsset, side: "sell" });
-                                  }}
-                                  className="inline-flex min-h-[32px] cursor-pointer items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#F7E2E0] px-3 py-1 text-[11px] font-bold text-[#C84B31] transition hover:bg-[#C84B31] hover:text-[#FBF9F4]"
-                                >
-                                  Sell
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </section>
+          <WatchlistTabSection
+            walletAddress={walletAddress}
+            watchlist={filteredWatchlist}
+            holdingsByMint={holdingsByMint}
+            togglingMint={togglingMint}
+            onToggleStar={toggleStar}
+            onSelectTab={(tab) => setActiveTab(tab)}
+            onOpenTrade={(asset, side) => setTradeModal({ asset, side })}
+            toPrice={toPrice}
+          />
         )}
 
         <p className="text-center text-[11px] text-[#655F56]">

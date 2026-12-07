@@ -6,22 +6,36 @@ import { QRCodeSVG } from "qrcode.react";
 import {
   AlertCircle,
   Ban,
+  Bell,
   Check,
   ChevronDown,
   Copy,
+  Download,
   Loader2,
   Plus,
+  Printer,
+  RotateCw,
   Send,
   XCircle,
   Zap,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import {
+  downloadInvoicesCsv,
+  printInvoiceReceiptPdf,
+} from "@/components/pay/invoice-print";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
 import {
   SUPPORTED_CURRENCIES,
   formatFiat,
   type FiatCurrencyCode,
 } from "@/lib/currencies";
+import {
+  buildInvoiceReminderText,
+  formatRecurrenceLabel,
+  getInvoiceLifecycle,
+  type RecurrenceInterval,
+} from "@/lib/invoice-utils";
 import type { InvoiceRecord, MultiFiatRates } from "@/lib/types";
 import { cn, shortenAddress } from "@/lib/utils";
 
@@ -35,6 +49,9 @@ export default function PayPage() {
   const [fiatAmount, setFiatAmount] = useState("");
   const [title, setTitle] = useState("");
   const [clientName, setClientName] = useState("");
+  const [dueInDays, setDueInDays] = useState<number>(7);
+  const [recurrenceInterval, setRecurrenceInterval] =
+    useState<RecurrenceInterval>("none");
 
   const [rates, setRates] = useState<MultiFiatRates | null>(null);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
@@ -42,6 +59,8 @@ export default function PayPage() {
   const [loadingList, setLoadingList] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [remindingId, setRemindingId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -70,6 +89,7 @@ export default function PayPage() {
       if (res.ok) {
         const json = (await res.json()) as { invoices: InvoiceRecord[] };
         setInvoices(json.invoices);
+        setNowMs(Date.now());
         if (!activeInvoice && json.invoices.length > 0) {
           setActiveInvoice(json.invoices[0]);
         }
@@ -117,17 +137,21 @@ export default function PayPage() {
           clientName: clientName.trim() || null,
           fiatCurrency: invoiceCurrency,
           fiatAmount: parsedAmount,
+          dueInDays,
+          recurrenceInterval,
         }),
       });
       const json = (await res.json()) as { invoice?: InvoiceRecord; error?: string };
       if (!res.ok || !json.invoice) {
         throw new Error(json.error || "Could not create invoice.");
       }
+      setNowMs(Date.now());
       setActiveInvoice(json.invoice);
       setInvoices((prev) => [json.invoice!, ...prev]);
       setFiatAmount("");
       setTitle("");
       setClientName("");
+      setRecurrenceInterval("none");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create invoice.");
     } finally {
@@ -169,6 +193,77 @@ export default function PayPage() {
       setError(err instanceof Error ? err.message : "Failed to cancel invoice.");
     } finally {
       setCancellingId(null);
+    }
+  };
+
+  const handleSendReminder = async (inv: InvoiceRecord) => {
+    if (!connected || !publicKey) return;
+    setRemindingId(inv.id);
+    setError(null);
+    try {
+      const lifecycle = getInvoiceLifecycle(inv, nowMs);
+      const reminderText = buildInvoiceReminderText({
+        title: inv.title,
+        clientName: inv.clientName,
+        formattedAmount: formatFiat(inv.fiatAmount, inv.fiatCurrency),
+        usdcAmount: inv.usdcAmount,
+        checkoutUrl: `${origin}/pay/${inv.id}`,
+        dueLabel: lifecycle.dueLabel,
+        isOverdue: lifecycle.isOverdue,
+      });
+
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        await navigator
+          .share({
+            title: `Invoice Reminder · ${inv.title}`,
+            text: reminderText,
+          })
+          .catch(async () => {
+            await navigator.clipboard.writeText(reminderText);
+          });
+      } else {
+        await navigator.clipboard.writeText(reminderText);
+      }
+
+      const res = await fetch(`/api/invoices/${encodeURIComponent(inv.id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          creatorWallet: publicKey.toBase58(),
+          action: "remind",
+        }),
+      });
+      const json = (await res.json()) as { invoice?: InvoiceRecord };
+      if (res.ok && json.invoice) {
+        setInvoices((prev) => prev.map((row) => (row.id === inv.id ? json.invoice! : row)));
+        setActiveInvoice((prev) => (prev?.id === inv.id ? json.invoice! : prev));
+      }
+      setCopiedKey(`remind-${inv.id}`);
+      setTimeout(() => setCopiedKey(null), 2200);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not prepare reminder.");
+    } finally {
+      setRemindingId(null);
+    }
+  };
+
+  const handlePrefillRecurring = (inv: InvoiceRecord) => {
+    setCurrencyOverride(inv.fiatCurrency);
+    setFiatAmount(String(inv.fiatAmount));
+    setTitle(inv.title);
+    setClientName(inv.clientName || "");
+    const nextSched: RecurrenceInterval =
+      inv.recurrenceInterval === "weekly" ||
+      inv.recurrenceInterval === "biweekly" ||
+      inv.recurrenceInterval === "monthly"
+        ? inv.recurrenceInterval
+        : "none";
+    setRecurrenceInterval(nextSched);
+    if (nextSched === "weekly") setDueInDays(7);
+    else if (nextSched === "biweekly") setDueInDays(14);
+    else if (nextSched === "monthly") setDueInDays(30);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
 
@@ -263,6 +358,42 @@ export default function PayPage() {
               />
             </div>
 
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-[11px] font-semibold text-[#655F56]">Due In</label>
+                <div className="relative mt-1">
+                  <select
+                    value={dueInDays}
+                    onChange={(e) => setDueInDays(Number(e.target.value))}
+                    className="sapa-select w-full cursor-pointer appearance-none pl-3.5 pr-9 py-2 text-xs font-bold"
+                  >
+                    <option value={0}>No expiry</option>
+                    <option value={3}>3 days</option>
+                    <option value={7}>7 days</option>
+                    <option value={14}>14 days</option>
+                    <option value={30}>30 days</option>
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#655F56]" />
+                </div>
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#655F56]">Schedule</label>
+                <div className="relative mt-1">
+                  <select
+                    value={recurrenceInterval}
+                    onChange={(e) => setRecurrenceInterval(e.target.value as RecurrenceInterval)}
+                    className="sapa-select w-full cursor-pointer appearance-none pl-3.5 pr-9 py-2 text-xs font-bold"
+                  >
+                    <option value="none">One-time</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="biweekly">Bi-weekly</option>
+                    <option value="monthly">Monthly</option>
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#655F56]" />
+                </div>
+              </div>
+            </div>
+
             {estimatedUsdc !== null && (
               <div className="flex items-center justify-between rounded-2xl bg-[#EAE2D3]/70 px-4 py-3 text-xs">
                 <span className="font-medium text-[#655F56]">Live CoinGecko USDC quote</span>
@@ -289,122 +420,185 @@ export default function PayPage() {
           {/* Shareable Invoice + Invoice History */}
           <div className="space-y-5 lg:col-span-7">
             {activeInvoice ? (
-              <section className="sapa-card space-y-4 p-6">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-[#655F56]">
-                      Shareable Checkout
-                    </p>
-                    <h2 className="font-display truncate text-xl font-bold text-[#181613]">
-                      {activeInvoice.title}
-                    </h2>
-                  </div>
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full px-3 py-1 text-xs font-bold",
-                      activeInvoice.status === "PAID"
-                        ? "bg-[#E3F1E9] text-[#156141]"
-                        : activeInvoice.status === "CANCELLED"
-                        ? "bg-[#F7E2E0] text-[#A62626]"
-                        : "bg-[#F8ECD6] text-[#9A5B13]"
-                    )}
-                  >
-                    {activeInvoice.status}
-                  </span>
-                </div>
-
-                {activeInvoice.status === "CANCELLED" ? (
-                  <div className="flex items-start gap-3 rounded-3xl border border-[#A62626]/25 bg-[#F7E2E0]/70 p-5 text-xs text-[#A62626]">
-                    <Ban className="mt-0.5 h-4 w-4 shrink-0" />
-                    <div>
-                      <p className="font-bold">Invoice Cancelled</p>
-                      <p className="mt-1 leading-relaxed text-[#181613]">
-                        This invoice ({formatFiat(activeInvoice.fiatAmount, activeInvoice.fiatCurrency)} ·{" "}
-                        {activeInvoice.usdcAmount.toFixed(2)} USDC) has been cancelled. Its payment
-                        link and Solana Blink no longer accept payments.
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex flex-col items-center gap-4 rounded-3xl border border-[#E5DEC9] bg-[#F4EFE6] p-5 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="rounded-2xl bg-[#FBF9F4] p-3 shadow-sm">
-                        <QRCodeSVG
-                          value={`${origin}/pay/${activeInvoice.id}`}
-                          size={148}
-                          bgColor="#FBF9F4"
-                          fgColor="#181613"
-                        />
-                      </div>
-                      <div className="flex-1 text-center sm:text-left">
+              (() => {
+                const activeLifecycle = getInvoiceLifecycle(activeInvoice, nowMs);
+                const activeSchedule = formatRecurrenceLabel(activeInvoice.recurrenceInterval);
+                return (
+                  <section className="sapa-card space-y-4 p-6">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
                         <p className="text-xs font-semibold uppercase tracking-wide text-[#655F56]">
-                          Invoice Amount
+                          Shareable Checkout
                         </p>
-                        <p className="font-display font-mono-num mt-1 text-3xl font-extrabold text-[#181613]">
-                          {formatFiat(activeInvoice.fiatAmount, activeInvoice.fiatCurrency)}
-                        </p>
-                        <p className="font-mono-num mt-1 text-xs font-semibold text-[#1B4332]">
-                          Settles as {activeInvoice.usdcAmount.toFixed(2)} USDC to{" "}
-                          {shortenAddress(activeInvoice.creatorWallet, 4)}
-                        </p>
+                        <h2 className="font-display truncate text-xl font-bold text-[#181613]">
+                          {activeInvoice.title}
+                        </h2>
+                        {(activeLifecycle.dueLabel || activeSchedule) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[#655F56]">
+                            {activeLifecycle.dueLabel && (
+                              <span
+                                className={cn(
+                                  "rounded-full px-2 py-0.5",
+                                  activeLifecycle.isOverdue
+                                    ? "bg-[#F7E2E0] text-[#A62626]"
+                                    : "bg-[#EAE2D3] text-[#181613]"
+                                )}
+                              >
+                                {activeLifecycle.dueLabel}
+                              </span>
+                            )}
+                            {activeSchedule && (
+                              <span className="rounded-full bg-[#E3F1E9] px-2 py-0.5 text-[#156141]">
+                                {activeSchedule}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className={cn(
+                          "shrink-0 rounded-full px-3 py-1 text-xs font-bold",
+                          activeLifecycle.displayStatus === "PAID"
+                            ? "bg-[#E3F1E9] text-[#156141]"
+                            : activeLifecycle.displayStatus === "CANCELLED" ||
+                              activeLifecycle.displayStatus === "OVERDUE"
+                            ? "bg-[#F7E2E0] text-[#A62626]"
+                            : "bg-[#F8ECD6] text-[#9A5B13]"
+                        )}
+                      >
+                        {activeLifecycle.displayStatus}
+                      </span>
+                    </div>
 
-                        {activeInvoice.status === "PENDING" && (
+                    {activeInvoice.status === "CANCELLED" ? (
+                      <div className="flex items-start gap-3 rounded-3xl border border-[#A62626]/25 bg-[#F7E2E0]/70 p-5 text-xs text-[#A62626]">
+                        <Ban className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div>
+                          <p className="font-bold">Invoice Cancelled</p>
+                          <p className="mt-1 leading-relaxed text-[#181613]">
+                            This invoice ({formatFiat(activeInvoice.fiatAmount, activeInvoice.fiatCurrency)} ·{" "}
+                            {activeInvoice.usdcAmount.toFixed(2)} USDC) has been cancelled. Its payment
+                            link and Solana Blink no longer accept payments.
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex flex-col items-center gap-4 rounded-3xl border border-[#E5DEC9] bg-[#F4EFE6] p-5 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="rounded-2xl bg-[#FBF9F4] p-3 shadow-sm">
+                            <QRCodeSVG
+                              value={`${origin}/pay/${activeInvoice.id}`}
+                              size={148}
+                              bgColor="#FBF9F4"
+                              fgColor="#181613"
+                            />
+                          </div>
+                          <div className="flex-1 text-center sm:text-left">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-[#655F56]">
+                              Invoice Amount
+                            </p>
+                            <p className="font-display font-mono-num mt-1 text-3xl font-extrabold text-[#181613]">
+                              {formatFiat(activeInvoice.fiatAmount, activeInvoice.fiatCurrency)}
+                            </p>
+                            <p className="font-mono-num mt-1 text-xs font-semibold text-[#1B4332]">
+                              Settles as {activeInvoice.usdcAmount.toFixed(2)} USDC to{" "}
+                              {shortenAddress(activeInvoice.creatorWallet, 4)}
+                            </p>
+
+                            <div className="mt-4 flex flex-wrap justify-center gap-2 sm:justify-start">
+                              {activeInvoice.status === "PENDING" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={remindingId === activeInvoice.id}
+                                    onClick={() => void handleSendReminder(activeInvoice)}
+                                    className="sapa-btn-secondary min-h-[36px] px-3.5 py-1.5 text-xs disabled:opacity-50"
+                                  >
+                                    {copiedKey === `remind-${activeInvoice.id}` ? (
+                                      <Check className="h-3.5 w-3.5 text-[#156141]" />
+                                    ) : (
+                                      <Bell className="h-3.5 w-3.5 text-[#1B4332]" />
+                                    )}
+                                    {copiedKey === `remind-${activeInvoice.id}`
+                                      ? "Reminded"
+                                      : "Remind Client"}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={cancellingId === activeInvoice.id}
+                                    onClick={() => void handleCancelInvoice(activeInvoice.id)}
+                                    className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#A62626]/35 bg-[#F7E2E0] px-3.5 py-1.5 text-xs font-bold text-[#A62626] transition hover:bg-[#A62626] hover:text-[#FBF9F4] disabled:opacity-50"
+                                  >
+                                    {cancellingId === activeInvoice.id ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      <XCircle className="h-3.5 w-3.5" />
+                                    )}
+                                    {cancellingId === activeInvoice.id
+                                      ? "Cancelling..."
+                                      : "Cancel"}
+                                  </button>
+                                </>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  printInvoiceReceiptPdf(
+                                    activeInvoice,
+                                    formatFiat(activeInvoice.fiatAmount, activeInvoice.fiatCurrency),
+                                    `${origin}/pay/${activeInvoice.id}`
+                                  )
+                                }
+                                className="sapa-btn-secondary min-h-[36px] px-3.5 py-1.5 text-xs"
+                              >
+                                <Printer className="h-3.5 w-3.5 text-[#1B4332]" />
+                                Print / PDF
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                           <button
                             type="button"
-                            disabled={cancellingId === activeInvoice.id}
-                            onClick={() => void handleCancelInvoice(activeInvoice.id)}
-                            className="mt-4 inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#A62626]/35 bg-[#F7E2E0] px-4 py-2 text-xs font-bold text-[#A62626] transition hover:bg-[#A62626] hover:text-[#FBF9F4] disabled:opacity-50 sm:w-auto"
+                            onClick={() => copyText("link", `${origin}/pay/${activeInvoice.id}`)}
+                            className="sapa-btn-secondary px-4 py-2.5 text-xs"
                           >
-                            {cancellingId === activeInvoice.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            {copiedKey === "link" ? (
+                              <Check className="h-4 w-4 text-[#156141]" />
                             ) : (
-                              <XCircle className="h-3.5 w-3.5" />
+                              <Copy className="h-4 w-4" />
                             )}
-                            {cancellingId === activeInvoice.id
-                              ? "Cancelling..."
-                              : "Cancel Invoice"}
+                            {copiedKey === "link" ? "Checkout Link Copied" : "Copy Checkout Link"}
                           </button>
-                        )}
-                      </div>
-                    </div>
 
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <button
-                        type="button"
-                        onClick={() => copyText("link", `${origin}/pay/${activeInvoice.id}`)}
-                        className="sapa-btn-secondary px-4 py-2.5 text-xs"
-                      >
-                        {copiedKey === "link" ? (
-                          <Check className="h-4 w-4 text-[#156141]" />
-                        ) : (
-                          <Copy className="h-4 w-4" />
-                        )}
-                        {copiedKey === "link" ? "Checkout Link Copied" : "Copy Checkout Link"}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          copyText(
-                            "blink",
-                            `${origin}/blink?action=solana-action:${encodeURIComponent(
-                              `${origin}/api/actions/pay/${activeInvoice.id}`
-                            )}`
-                          )
-                        }
-                        className="sapa-btn-accent px-4 py-2.5 text-xs"
-                      >
-                        {copiedKey === "blink" ? (
-                          <Check className="h-4 w-4 text-[#156141]" />
-                        ) : (
-                          <Zap className="h-4 w-4" />
-                        )}
-                        {copiedKey === "blink" ? "Blink URL Copied" : "Copy Solana Blink"}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </section>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              copyText(
+                                "blink",
+                                `${origin}/blink?action=solana-action:${encodeURIComponent(
+                                  `${origin}/api/actions/pay/${activeInvoice.id}`
+                                )}`
+                              )
+                            }
+                            className="sapa-btn-accent px-4 py-2.5 text-xs"
+                          >
+                            {copiedKey === "blink" ? (
+                              <Check className="h-4 w-4 text-[#156141]" />
+                            ) : (
+                              <Zap className="h-4 w-4" />
+                            )}
+                            {copiedKey === "blink" ? "Blink URL Copied" : "Copy Solana Blink"}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </section>
+                );
+              })()
             ) : (
               <section className="sapa-card-soft p-6 text-sm text-[#655F56]">
                 Create an invoice on the left to generate its Solana Pay QR code, mobile
@@ -414,7 +608,19 @@ export default function PayPage() {
 
             {connected && (
               <section className="space-y-3">
-                <h2 className="font-display text-lg font-bold text-[#181613]">Your Invoices</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-lg font-bold text-[#181613]">Your Invoices</h2>
+                  {invoices.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => downloadInvoicesCsv(invoices)}
+                      className="sapa-btn-secondary min-h-[34px] px-3 py-1 text-xs"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[#1B4332]" />
+                      Export CSV
+                    </button>
+                  )}
+                </div>
                 {loadingList ? (
                   <div className="sapa-card-soft h-20 animate-pulse" />
                 ) : invoices.length === 0 ? (
@@ -425,6 +631,8 @@ export default function PayPage() {
                   <div className="space-y-2.5">
                     {invoices.map((inv) => {
                       const selected = activeInvoice?.id === inv.id;
+                      const lifecycle = getInvoiceLifecycle(inv, nowMs);
+                      const schedule = formatRecurrenceLabel(inv.recurrenceInterval);
                       return (
                         <div
                           key={inv.id}
@@ -443,12 +651,20 @@ export default function PayPage() {
                             }}
                             className="min-w-0 flex-1 cursor-pointer text-left"
                           >
-                            <p className="truncate text-sm font-bold text-[#181613]">
-                              {inv.title}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate text-sm font-bold text-[#181613]">
+                                {inv.title}
+                              </p>
+                              {schedule && (
+                                <span className="rounded-full bg-[#E3F1E9] px-2 py-0.5 text-[10px] font-bold text-[#156141]">
+                                  {schedule}
+                                </span>
+                              )}
+                            </div>
                             <p className="font-mono-num text-xs text-[#655F56]">
                               {formatFiat(inv.fiatAmount, inv.fiatCurrency)} ·{" "}
                               {inv.usdcAmount.toFixed(2)} USDC
+                              {lifecycle.dueLabel ? ` · ${lifecycle.dueLabel}` : ""}
                             </p>
                           </button>
 
@@ -456,18 +672,44 @@ export default function PayPage() {
                             <span
                               className={cn(
                                 "rounded-full px-2.5 py-1 text-[11px] font-bold",
-                                inv.status === "PAID"
+                                lifecycle.displayStatus === "PAID"
                                   ? "bg-[#E3F1E9] text-[#156141]"
-                                  : inv.status === "CANCELLED"
+                                  : lifecycle.displayStatus === "CANCELLED" ||
+                                    lifecycle.displayStatus === "OVERDUE"
                                   ? "bg-[#F7E2E0] text-[#A62626]"
                                   : "bg-[#F8ECD6] text-[#9A5B13]"
                               )}
                             >
-                              {inv.status}
+                              {lifecycle.displayStatus}
                             </span>
+
+                            <button
+                              type="button"
+                              onClick={() => handlePrefillRecurring(inv)}
+                              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-[#EAE2D3] text-[#181613] transition hover:bg-[#E5DEC9]"
+                              aria-label={`Repeat invoice ${inv.title}`}
+                              title="Re-issue / repeat invoice"
+                            >
+                              <RotateCw className="h-3.5 w-3.5" />
+                            </button>
 
                             {inv.status === "PENDING" && (
                               <>
+                                <button
+                                  type="button"
+                                  disabled={remindingId === inv.id}
+                                  onClick={() => void handleSendReminder(inv)}
+                                  className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-[#EAE2D3] text-[#1B4332] transition hover:bg-[#E5DEC9] disabled:opacity-50"
+                                  aria-label={`Send reminder for ${inv.title}`}
+                                  title="Remind client"
+                                >
+                                  {copiedKey === `remind-${inv.id}` ? (
+                                    <Check className="h-3.5 w-3.5 text-[#156141]" />
+                                  ) : (
+                                    <Bell className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+
                                 <button
                                   type="button"
                                   onClick={() =>
