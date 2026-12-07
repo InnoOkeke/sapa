@@ -4,13 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { ArrowDownUp, ExternalLink, Loader2, X } from "lucide-react";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
+import { USDC_MINT, WSOL_MINT, evaluateSwapBalance } from "@/lib/balance-check";
 import { signAndSendBase64Transaction } from "@/lib/client-solana";
 import { formatFiat } from "@/lib/currencies";
-import type { MultiFiatRates, WalletHolding } from "@/lib/types";
+import type { MultiFiatRates, WalletHolding, WalletSummaryResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const WSOL_MINT = "So11111111111111111111111111111111111111112";
-const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 export interface TradeAssetTarget {
   mint: string;
@@ -38,6 +36,7 @@ function AssetTradeDialogInner({
   asset,
   initialSide,
   heldHolding,
+  holdings,
   rates,
   onClose,
   onSuccess,
@@ -45,6 +44,7 @@ function AssetTradeDialogInner({
   asset: TradeAssetTarget;
   initialSide: "buy" | "sell";
   heldHolding: WalletHolding | null;
+  holdings?: WalletHolding[];
   rates: MultiFiatRates | null;
   onClose: () => void;
   onSuccess: () => void;
@@ -53,7 +53,58 @@ function AssetTradeDialogInner({
   const { publicKey, connected, sendTransaction } = useWallet();
   const { currency } = useCurrency();
 
-  const canSell = Boolean(heldHolding && heldHolding.uiAmount > 0);
+  const [fetchedHoldings, setFetchedHoldings] = useState<{
+    wallet: string;
+    items: WalletHolding[];
+  } | null>(null);
+  const [fetchingBalances, setFetchingBalances] = useState(false);
+
+  const walletAddr = connected && publicKey ? publicKey.toBase58() : "";
+
+  useEffect(() => {
+    if (!walletAddr || holdings !== undefined) return;
+    let cancelled = false;
+    Promise.resolve().then(async () => {
+      if (cancelled) return;
+      setFetchingBalances(true);
+      try {
+        const res = await fetch(`/api/wallet/${encodeURIComponent(walletAddr)}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as WalletSummaryResponse;
+        if (!cancelled) {
+          setFetchedHoldings({ wallet: walletAddr, items: json.holdings || [] });
+        }
+      } catch {
+        // Balance check falls back cleanly to server validation if wallet fetch fails
+      } finally {
+        if (!cancelled) setFetchingBalances(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [holdings, walletAddr]);
+
+  const activeHoldings =
+    holdings !== undefined
+      ? holdings
+      : fetchedHoldings?.wallet === walletAddr
+      ? fetchedHoldings.items
+      : [];
+
+  const balancesReady =
+    !walletAddr ||
+    holdings !== undefined ||
+    fetchedHoldings?.wallet === walletAddr;
+  const loadingBalances = Boolean(walletAddr && !balancesReady && fetchingBalances);
+
+  const effectiveHeld =
+    heldHolding ??
+    (activeHoldings.find((h) => h.mint === asset.mint && h.uiAmount > 0) || null);
+
+  const canSell = Boolean(effectiveHeld && effectiveHeld.uiAmount > 0);
   const [side, setSide] = useState<"buy" | "sell">(
     initialSide === "sell" && canSell ? "sell" : "buy"
   );
@@ -78,7 +129,7 @@ function AssetTradeDialogInner({
 
   const railDecimals = railMint === WSOL_MINT ? 9 : 6;
   const railSymbol = railMint === WSOL_MINT ? "SOL" : "USDC";
-  const assetDecimals = heldHolding?.decimals ?? asset.decimals ?? 8;
+  const assetDecimals = effectiveHeld?.decimals ?? asset.decimals ?? 8;
 
   const computeAmountRaw = useCallback((): string | null => {
     if (side === "sell" && sellMaxRaw) {
@@ -89,13 +140,13 @@ function AssetTradeDialogInner({
     const dec = side === "buy" ? railDecimals : assetDecimals;
     const raw = Math.floor(val * 10 ** dec);
     if (!Number.isFinite(raw) || raw <= 0) return null;
-    if (side === "sell" && heldHolding?.rawAmount) {
-      const heldBig = BigInt(heldHolding.rawAmount);
+    if (side === "sell" && effectiveHeld?.rawAmount) {
+      const heldBig = BigInt(effectiveHeld.rawAmount);
       const rawBig = BigInt(raw);
       return (rawBig > heldBig ? heldBig : rawBig).toString();
     }
     return String(raw);
-  }, [amount, assetDecimals, heldHolding, railDecimals, sellMaxRaw, side]);
+  }, [amount, assetDecimals, effectiveHeld, railDecimals, sellMaxRaw, side]);
 
   const fetchQuote = useCallback(async () => {
     const amountRaw = computeAmountRaw();
@@ -137,19 +188,59 @@ function AssetTradeDialogInner({
     return () => clearTimeout(timer);
   }, [fetchQuote]);
 
+  const numAmount = Number(amount) || 0;
+  const amountRaw = computeAmountRaw();
+  const balanceCheck = evaluateSwapBalance({
+    inputMint: side === "buy" ? railMint : asset.mint,
+    outputMint: side === "buy" ? asset.mint : railMint,
+    inputSymbol: side === "buy" ? railSymbol : asset.symbol,
+    inputDecimals: side === "buy" ? railDecimals : assetDecimals,
+    amountUi: numAmount,
+    amountRaw,
+    holdings: activeHoldings,
+  });
+
   const handleSubmit = async () => {
     if (!connected || !publicKey || !quote) return;
+    if (balancesReady && !balanceCheck.sufficient) {
+      setError(balanceCheck.reason || "Insufficient balance in connected wallet.");
+      return;
+    }
+    const freshAmountRaw = computeAmountRaw();
+    if (!freshAmountRaw) return;
+
     setSubmitting(true);
     setError(null);
     setTxSig(null);
     try {
+      const inputMint = side === "buy" ? railMint : asset.mint;
+      const outputMint = side === "buy" ? asset.mint : railMint;
+      const freshQuoteRes = await fetch("/api/swap/quote", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          inputMint,
+          outputMint,
+          amountRaw: freshAmountRaw,
+          swapMode: "ExactIn",
+          slippageBps: 100,
+        }),
+      });
+      const freshQuoteJson = (await freshQuoteRes.json()) as SwapQuotePayload & {
+        error?: string;
+      };
+      if (!freshQuoteRes.ok || !freshQuoteJson.quote) {
+        throw new Error(freshQuoteJson.error || "Could not refresh swap quote.");
+      }
+      setQuote(freshQuoteJson);
+
       const buildRes = await fetch("/api/swap/build", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           mode: "jupiter_swap",
           userPublicKey: publicKey.toBase58(),
-          quoteResponse: quote.quote,
+          quoteResponse: freshQuoteJson.quote,
         }),
       });
       const buildJson = (await buildRes.json()) as {
@@ -168,6 +259,14 @@ function AssetTradeDialogInner({
         lastValidBlockHeight: buildJson.lastValidBlockHeight,
       });
       setTxSig(sig);
+      if (holdings === undefined && walletAddr) {
+        fetch(`/api/wallet/${encodeURIComponent(walletAddr)}`, { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((w: WalletSummaryResponse | null) => {
+            if (w?.holdings) setFetchedHoldings({ wallet: walletAddr, items: w.holdings });
+          })
+          .catch(() => {});
+      }
       onSuccess();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Transaction failed.");
@@ -185,20 +284,19 @@ function AssetTradeDialogInner({
     if (nextSide === "buy") {
       setSellMaxRaw(null);
       setAmount(railMint === WSOL_MINT ? "0.25" : "25");
-    } else if (heldHolding) {
-      setSellMaxRaw(heldHolding.rawAmount);
-      setAmount(String(heldHolding.uiAmount));
+    } else if (effectiveHeld) {
+      setSellMaxRaw(effectiveHeld.rawAmount);
+      setAmount(String(effectiveHeld.uiAmount));
     }
   };
 
   const fx = rates?.usdToFiat[currency] ?? 1;
-  const numAmount = Number(amount) || 0;
   const inputUsd =
     side === "buy"
       ? railMint === WSOL_MINT
         ? numAmount * (rates?.solUsd ?? 0)
         : numAmount * (rates?.usdcUsd ?? 1)
-      : numAmount * (asset.priceUsd ?? heldHolding?.priceUsd ?? 0);
+      : numAmount * (asset.priceUsd ?? effectiveHeld?.priceUsd ?? 0);
 
   const outDecimals = side === "buy" ? assetDecimals : railDecimals;
   const outSymbol = side === "buy" ? asset.symbol : railSymbol;
@@ -293,34 +391,57 @@ function AssetTradeDialogInner({
               </span>
 
               {side === "buy" ? (
-                <div className="inline-flex rounded-full bg-[#EAE2D3] p-0.5 text-[11px] font-bold">
-                  {[
-                    [USDC_MINT, "USDC"],
-                    [WSOL_MINT, "SOL"],
-                  ].map(([mint, label]) => (
+                <div className="flex items-center gap-2">
+                  {connected && balancesReady && (
                     <button
-                      key={mint}
                       type="button"
                       onClick={() => {
-                        setRailMint(mint);
-                        setAmount(mint === WSOL_MINT ? "0.25" : "25");
+                        if (balanceCheck.maxSpendableUi > 0) {
+                          setAmount(String(balanceCheck.maxSpendableUi));
+                        }
                       }}
-                      className={cn(
-                        "cursor-pointer rounded-full px-3 py-1 transition",
-                        railMint === mint
-                          ? "bg-[#1B4332] text-[#FBF9F4]"
-                          : "text-[#655F56]"
-                      )}
+                      className="font-mono-num cursor-pointer text-[11px] font-semibold text-[#655F56] hover:text-[#1B4332]"
+                      title="Use max available balance after fee reserve"
                     >
-                      {label}
+                      Bal:{" "}
+                      {balanceCheck.inputBalanceUi.toLocaleString("en-US", {
+                        maximumFractionDigits: railMint === WSOL_MINT ? 4 : 2,
+                      })}{" "}
+                      {railSymbol}
+                      {balanceCheck.maxSpendableUi > 0 && (
+                        <span className="ml-1 font-bold text-[#1B4332]">· Max</span>
+                      )}
                     </button>
-                  ))}
+                  )}
+                  <div className="inline-flex rounded-full bg-[#EAE2D3] p-0.5 text-[11px] font-bold">
+                    {[
+                      [USDC_MINT, "USDC"],
+                      [WSOL_MINT, "SOL"],
+                    ].map(([mint, label]) => (
+                      <button
+                        key={mint}
+                        type="button"
+                        onClick={() => {
+                          setRailMint(mint);
+                          setAmount(mint === WSOL_MINT ? "0.25" : "25");
+                        }}
+                        className={cn(
+                          "cursor-pointer rounded-full px-3 py-1 transition",
+                          railMint === mint
+                            ? "bg-[#1B4332] text-[#FBF9F4]"
+                            : "text-[#655F56]"
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : (
-                heldHolding && (
+                effectiveHeld && (
                   <span className="font-mono-num text-[11px] font-semibold text-[#655F56]">
                     Balance:{" "}
-                    {heldHolding.uiAmount.toLocaleString("en-US", {
+                    {effectiveHeld.uiAmount.toLocaleString("en-US", {
                       maximumFractionDigits: 5,
                     })}{" "}
                     {asset.symbol}
@@ -374,7 +495,7 @@ function AssetTradeDialogInner({
                 )}
               </div>
             ) : (
-              heldHolding && (
+              effectiveHeld && (
                 <div className="mt-2.5 grid grid-cols-3 gap-1.5">
                   {(
                     [
@@ -388,12 +509,12 @@ function AssetTradeDialogInner({
                       type="button"
                       onClick={() => {
                         if (isMax) {
-                          setSellMaxRaw(heldHolding.rawAmount);
-                          setAmount(String(heldHolding.uiAmount));
+                          setSellMaxRaw(effectiveHeld.rawAmount);
+                          setAmount(String(effectiveHeld.uiAmount));
                         } else {
                           setSellMaxRaw(null);
                           setAmount(
-                            Number((heldHolding.uiAmount * ratio).toFixed(6)).toString()
+                            Number((effectiveHeld.uiAmount * ratio).toFixed(6)).toString()
                           );
                         }
                       }}
@@ -465,6 +586,12 @@ function AssetTradeDialogInner({
             )}
           </div>
 
+          {connected && balancesReady && numAmount > 0 && !balanceCheck.sufficient && balanceCheck.reason && (
+            <p className="rounded-2xl bg-[#F8ECD6] px-3.5 py-2.5 text-xs font-medium text-[#9A5B13]">
+              {balanceCheck.reason}
+            </p>
+          )}
+
           {quote?.liquidity.warning && (
             <p className="rounded-2xl bg-[#F8ECD6] px-3.5 py-2.5 text-xs font-medium text-[#9A5B13]">
               {quote.liquidity.warning}
@@ -492,7 +619,15 @@ function AssetTradeDialogInner({
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={!connected || submitting || quoting || !quote}
+            disabled={
+              !connected ||
+              loadingBalances ||
+              !balancesReady ||
+              !balanceCheck.sufficient ||
+              submitting ||
+              quoting ||
+              !quote
+            }
             className={cn(
               "w-full px-5 py-3 text-sm disabled:opacity-50",
               side === "sell"
@@ -503,6 +638,10 @@ function AssetTradeDialogInner({
             <ArrowDownUp className="h-4 w-4" />
             {!connected
               ? "Connect Wallet to Swap"
+              : loadingBalances || !balancesReady
+              ? "Checking Balance..."
+              : !balanceCheck.sufficient && numAmount > 0
+              ? "Insufficient Balance"
               : submitting
               ? "Confirming on Solana..."
               : side === "buy"
@@ -522,6 +661,7 @@ export function AssetTradeModal(props: {
   asset: TradeAssetTarget | null;
   initialSide: "buy" | "sell";
   heldHolding: WalletHolding | null;
+  holdings?: WalletHolding[];
   rates: MultiFiatRates | null;
   onClose: () => void;
   onSuccess: () => void;
@@ -533,6 +673,7 @@ export function AssetTradeModal(props: {
       asset={props.asset}
       initialSide={props.initialSide}
       heldHolding={props.heldHolding}
+      holdings={props.holdings}
       rates={props.rates}
       onClose={props.onClose}
       onSuccess={props.onSuccess}

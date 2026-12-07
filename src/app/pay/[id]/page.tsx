@@ -17,12 +17,11 @@ import {
   Zap,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { USDC_MINT, evaluateSwapBalance } from "@/lib/balance-check";
 import { signAndSendBase64Transaction } from "@/lib/client-solana";
 import { formatFiat } from "@/lib/currencies";
 import type { InvoiceRecord, WalletHolding, WalletSummaryResponse } from "@/lib/types";
 import { cn, shortenAddress } from "@/lib/utils";
-
-const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 interface QuoteResult {
   quote: {
@@ -186,18 +185,83 @@ function InvoiceCheckoutInner({
       ? Number(activeQuoteData.quote.inAmount) / 10 ** selectedHolding.decimals
       : null;
 
-  const hasEnoughBalance =
-    selectedHolding && requiredTokenAmount !== null
-      ? selectedHolding.uiAmount >= requiredTokenAmount
-      : false;
+  const requiredRaw =
+    selectedHolding?.mint === USDC_MINT
+      ? String(Math.round((invoice?.usdcAmount ?? 0) * 1_000_000))
+      : activeQuoteData?.quote.inAmount ?? null;
+
+  const balanceCheck = selectedHolding
+    ? evaluateSwapBalance({
+        inputMint: selectedHolding.mint,
+        outputMint: USDC_MINT,
+        inputSymbol: selectedHolding.symbol,
+        inputDecimals: selectedHolding.decimals,
+        amountUi: requiredTokenAmount ?? 0,
+        amountRaw: requiredRaw,
+        holdings: activeHoldings,
+      })
+    : null;
+
+  const hasEnoughBalance = Boolean(
+    selectedHolding &&
+      requiredTokenAmount !== null &&
+      !loadingWallet &&
+      balanceCheck?.sufficient
+  );
 
   const handlePay = async () => {
     if (!invoice || !publicKey || !selectedHolding || requiredTokenAmount === null) return;
+    if (!hasEnoughBalance) {
+      setError(
+        balanceCheck?.reason ||
+          `Insufficient ${selectedHolding.symbol} balance in connected wallet.`
+      );
+      return;
+    }
+
     setPaying(true);
     setError(null);
 
     try {
       const usdcRaw = String(Math.round(invoice.usdcAmount * 1_000_000));
+      let quoteToUse = activeQuoteData;
+      let paidAmountToken = requiredTokenAmount;
+
+      if (selectedHolding.mint !== USDC_MINT) {
+        const freshQuoteRes = await fetch("/api/swap/quote", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            inputMint: selectedHolding.mint,
+            outputMint: USDC_MINT,
+            amountRaw: usdcRaw,
+            swapMode: "ExactOut",
+            slippageBps: 100,
+          }),
+        });
+        const freshQuoteJson = (await freshQuoteRes.json()) as QuoteResult & { error?: string };
+        if (!freshQuoteRes.ok || !freshQuoteJson.quote) {
+          throw new Error(freshQuoteJson.error || "Could not refresh payment quote.");
+        }
+        quoteToUse = freshQuoteJson;
+        setQuoteData(freshQuoteJson);
+        paidAmountToken =
+          Number(freshQuoteJson.quote.inAmount) / 10 ** selectedHolding.decimals;
+
+        const freshBal = evaluateSwapBalance({
+          inputMint: selectedHolding.mint,
+          outputMint: USDC_MINT,
+          inputSymbol: selectedHolding.symbol,
+          inputDecimals: selectedHolding.decimals,
+          amountUi: paidAmountToken,
+          amountRaw: freshQuoteJson.quote.inAmount,
+          holdings: activeHoldings,
+        });
+        if (!freshBal.sufficient) {
+          throw new Error(freshBal.reason || "Insufficient balance at updated quote.");
+        }
+      }
+
       const buildBody =
         selectedHolding.mint === USDC_MINT
           ? {
@@ -210,7 +274,7 @@ function InvoiceCheckoutInner({
               mode: "jupiter_swap",
               userPublicKey: publicKey.toBase58(),
               merchantWallet: invoice.creatorWallet,
-              quoteResponse: activeQuoteData?.quote,
+              quoteResponse: quoteToUse?.quote,
             };
 
       const buildRes = await fetch("/api/swap/build", {
@@ -242,7 +306,7 @@ function InvoiceCheckoutInner({
           paidByWallet: publicKey.toBase58(),
           paidTokenMint: selectedHolding.mint,
           paidTokenSymbol: selectedHolding.symbol,
-          paidTokenAmount: Number(requiredTokenAmount.toFixed(6)),
+          paidTokenAmount: Number(paidAmountToken.toFixed(6)),
         }),
       });
       const confirmJson = (await confirmRes.json()) as {
@@ -543,7 +607,8 @@ function InvoiceCheckoutInner({
                     </div>
                     {!hasEnoughBalance && (
                       <p className="pt-1 font-semibold text-[#A62626]">
-                        Insufficient {selectedHolding.symbol} balance in connected wallet.
+                        {balanceCheck?.reason ||
+                          `Insufficient ${selectedHolding.symbol} balance in connected wallet.`}
                       </p>
                     )}
                   </div>

@@ -3,12 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { ExternalLink, Loader2, Lock, ShieldAlert, Unlock } from "lucide-react";
+import { USDC_MINT, WSOL_MINT, evaluateSwapBalance } from "@/lib/balance-check";
 import { signAndSendBase64Transaction } from "@/lib/client-solana";
-import type { TokenShieldReport } from "@/lib/types";
+import type { TokenShieldReport, WalletHolding, WalletSummaryResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const WSOL_MINT = "So11111111111111111111111111111111111111112";
-const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 interface SwapQuotePayload {
   quote: {
@@ -28,13 +26,62 @@ interface SwapQuotePayload {
  */
 export function ShieldGatedSapaSwap({
   audit,
+  holdings,
   onSwapSuccess,
 }: {
   audit: TokenShieldReport;
+  holdings?: WalletHolding[];
   onSwapSuccess?: () => void;
 }) {
   const { connection } = useConnection();
   const { publicKey, connected, sendTransaction } = useWallet();
+
+  const [fetchedHoldings, setFetchedHoldings] = useState<{
+    wallet: string;
+    items: WalletHolding[];
+  } | null>(null);
+  const [fetchingBalances, setFetchingBalances] = useState(false);
+
+  const walletAddr = connected && publicKey ? publicKey.toBase58() : "";
+
+  useEffect(() => {
+    if (!walletAddr || holdings !== undefined) return;
+    let cancelled = false;
+    Promise.resolve().then(async () => {
+      if (cancelled) return;
+      setFetchingBalances(true);
+      try {
+        const res = await fetch(`/api/wallet/${encodeURIComponent(walletAddr)}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as WalletSummaryResponse;
+        if (!cancelled) {
+          setFetchedHoldings({ wallet: walletAddr, items: json.holdings || [] });
+        }
+      } catch {
+        // Server still enforces live balance before signing
+      } finally {
+        if (!cancelled) setFetchingBalances(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [holdings, walletAddr]);
+
+  const activeHoldings =
+    holdings !== undefined
+      ? holdings
+      : fetchedHoldings?.wallet === walletAddr
+      ? fetchedHoldings.items
+      : [];
+
+  const balancesReady =
+    !walletAddr ||
+    holdings !== undefined ||
+    fetchedHoldings?.wallet === walletAddr;
+  const loadingBalances = Boolean(walletAddr && !balancesReady && fetchingBalances);
 
   const [cautionConfirmed, setCautionConfirmed] = useState(false);
   const [avoidOverride, setAvoidOverride] = useState(false);
@@ -55,6 +102,22 @@ export function ShieldGatedSapaSwap({
   const payDecimals = payMint === WSOL_MINT ? 9 : 6;
   const paySymbol = payMint === WSOL_MINT ? "SOL" : "USDC";
   const presets = payMint === WSOL_MINT ? ["0.1", "0.5", "1"] : ["5", "25", "100"];
+
+  const numAmount = Number(amount) || 0;
+  const amountRaw =
+    Number.isFinite(numAmount) && numAmount > 0
+      ? String(Math.floor(numAmount * 10 ** payDecimals))
+      : null;
+
+  const balanceCheck = evaluateSwapBalance({
+    inputMint: payMint,
+    outputMint: audit.mint,
+    inputSymbol: paySymbol,
+    inputDecimals: payDecimals,
+    amountUi: numAmount,
+    amountRaw,
+    holdings: activeHoldings,
+  });
 
   const fetchQuote = useCallback(async () => {
     if (!isUnlocked || audit.mint === WSOL_MINT) {
@@ -102,17 +165,45 @@ export function ShieldGatedSapaSwap({
 
   const handleSwap = async () => {
     if (!connected || !publicKey || !quote || !isUnlocked) return;
+    if (balancesReady && !balanceCheck.sufficient) {
+      setError(balanceCheck.reason || "Insufficient balance in connected wallet.");
+      return;
+    }
+    const val = Number(amount);
+    if (!Number.isFinite(val) || val <= 0) return;
+    const freshAmountRaw = String(Math.floor(val * 10 ** payDecimals));
+    if (freshAmountRaw === "0") return;
+
     setSwapping(true);
     setError(null);
     setSwapSig(null);
     try {
+      const freshQuoteRes = await fetch("/api/swap/quote", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          inputMint: payMint,
+          outputMint: audit.mint,
+          amountRaw: freshAmountRaw,
+          swapMode: "ExactIn",
+          slippageBps: 100,
+        }),
+      });
+      const freshQuoteJson = (await freshQuoteRes.json()) as SwapQuotePayload & {
+        error?: string;
+      };
+      if (!freshQuoteRes.ok || !freshQuoteJson.quote) {
+        throw new Error(freshQuoteJson.error || "Could not refresh swap quote.");
+      }
+      setQuote(freshQuoteJson);
+
       const buildRes = await fetch("/api/swap/build", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           mode: "jupiter_swap",
           userPublicKey: publicKey.toBase58(),
-          quoteResponse: quote.quote,
+          quoteResponse: freshQuoteJson.quote,
         }),
       });
       const buildJson = (await buildRes.json()) as {
@@ -131,6 +222,14 @@ export function ShieldGatedSapaSwap({
         lastValidBlockHeight: buildJson.lastValidBlockHeight,
       });
       setSwapSig(sig);
+      if (holdings === undefined && walletAddr) {
+        fetch(`/api/wallet/${encodeURIComponent(walletAddr)}`, { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((w: WalletSummaryResponse | null) => {
+            if (w?.holdings) setFetchedHoldings({ wallet: walletAddr, items: w.holdings });
+          })
+          .catch(() => {});
+      }
       onSwapSuccess?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Swap failed.");
@@ -242,28 +341,51 @@ export function ShieldGatedSapaSwap({
               <span className="text-[11px] font-bold uppercase tracking-wide text-[#655F56]">
                 You Pay
               </span>
-              <div className="inline-flex rounded-full bg-[#EAE2D3] p-0.5 text-[11px] font-bold">
-                {[
-                  [USDC_MINT, "USDC"],
-                  [WSOL_MINT, "SOL"],
-                ].map(([mint, label]) => (
+              <div className="flex items-center gap-2">
+                {connected && balancesReady && (
                   <button
-                    key={mint}
                     type="button"
                     onClick={() => {
-                      setPayMint(mint);
-                      setAmount(mint === WSOL_MINT ? "0.25" : "25");
+                      if (balanceCheck.maxSpendableUi > 0) {
+                        setAmount(String(balanceCheck.maxSpendableUi));
+                      }
                     }}
-                    className={cn(
-                      "cursor-pointer rounded-full px-3 py-1 transition",
-                      payMint === mint
-                        ? "bg-[#1B4332] text-[#FBF9F4]"
-                        : "text-[#655F56]"
-                    )}
+                    className="font-mono-num cursor-pointer text-[11px] font-semibold text-[#655F56] hover:text-[#1B4332]"
+                    title="Use max available balance after fee reserve"
                   >
-                    {label}
+                    Bal:{" "}
+                    {balanceCheck.inputBalanceUi.toLocaleString("en-US", {
+                      maximumFractionDigits: payMint === WSOL_MINT ? 4 : 2,
+                    })}{" "}
+                    {paySymbol}
+                    {balanceCheck.maxSpendableUi > 0 && (
+                      <span className="ml-1 font-bold text-[#1B4332]">· Max</span>
+                    )}
                   </button>
-                ))}
+                )}
+                <div className="inline-flex rounded-full bg-[#EAE2D3] p-0.5 text-[11px] font-bold">
+                  {[
+                    [USDC_MINT, "USDC"],
+                    [WSOL_MINT, "SOL"],
+                  ].map(([mint, label]) => (
+                    <button
+                      key={mint}
+                      type="button"
+                      onClick={() => {
+                        setPayMint(mint);
+                        setAmount(mint === WSOL_MINT ? "0.25" : "25");
+                      }}
+                      className={cn(
+                        "cursor-pointer rounded-full px-3 py-1 transition",
+                        payMint === mint
+                          ? "bg-[#1B4332] text-[#FBF9F4]"
+                          : "text-[#655F56]"
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -328,6 +450,12 @@ export function ShieldGatedSapaSwap({
             )}
           </div>
 
+          {connected && balancesReady && numAmount > 0 && !balanceCheck.sufficient && balanceCheck.reason && (
+            <p className="rounded-2xl bg-[#F8ECD6] px-3.5 py-2.5 text-xs font-medium text-[#9A5B13]">
+              {balanceCheck.reason}
+            </p>
+          )}
+
           {quote?.liquidity.warning && (
             <p className="rounded-2xl bg-[#F8ECD6] px-3.5 py-2.5 text-xs font-medium text-[#9A5B13]">
               {quote.liquidity.warning}
@@ -355,11 +483,23 @@ export function ShieldGatedSapaSwap({
           <button
             type="button"
             onClick={handleSwap}
-            disabled={!connected || swapping || quoting || !quote}
+            disabled={
+              !connected ||
+              loadingBalances ||
+              !balancesReady ||
+              !balanceCheck.sufficient ||
+              swapping ||
+              quoting ||
+              !quote
+            }
             className="sapa-btn-primary w-full px-5 py-3 text-sm disabled:opacity-50"
           >
             {!connected
               ? "Connect Wallet to Swap"
+              : loadingBalances || !balancesReady
+              ? "Checking Balance..."
+              : !balanceCheck.sufficient && numAmount > 0
+              ? "Insufficient Balance"
               : swapping
               ? "Confirming on Solana..."
               : `SAPA Swap ${amount} ${paySymbol} → ${audit.symbol}`}

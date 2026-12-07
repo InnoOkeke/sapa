@@ -105,6 +105,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
   const [detailError, setDetailError] = useState<string | null>(null);
 
   const [heldHolding, setHeldHolding] = useState<WalletHolding | null>(null);
+  const [walletHoldings, setWalletHoldings] = useState<WalletHolding[] | undefined>(undefined);
   const [isStarred, setIsStarred] = useState(false);
   const [togglingStar, setTogglingStar] = useState(false);
   const [copiedMint, setCopiedMint] = useState(false);
@@ -204,6 +205,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
   const refreshWalletData = useCallback(async (addr: string) => {
     if (!addr) {
       setHeldHolding(null);
+      setWalletHoldings(undefined);
       setIsStarred(false);
       return;
     }
@@ -215,7 +217,9 @@ export function AssetDetailClient({ mint }: { mint: string }) {
     ]);
     if (walletRes && walletRes.ok) {
       const wJson = (await walletRes.json()) as WalletSummaryResponse;
-      const found = (wJson.holdings || []).find((h) => h.mint === mint && h.uiAmount > 0) || null;
+      const list = wJson.holdings || [];
+      setWalletHoldings(list);
+      const found = list.find((h) => h.mint === mint && h.uiAmount > 0) || null;
       setHeldHolding(found);
     }
     if (watchRes && watchRes.ok) {
@@ -316,16 +320,16 @@ export function AssetDetailClient({ mint }: { mint: string }) {
   const tabs: Array<{ key: DetailTab; label: string }> =
     detail?.kind === "token"
       ? [
-          { key: "overview", label: "Overview" },
-          { key: "shield", label: "Shield" },
-          { key: "analysis", label: "Analysis" },
-          { key: "news", label: "News" },
-        ]
+        { key: "overview", label: "Overview" },
+        { key: "shield", label: "Shield" },
+        { key: "analysis", label: "Analysis" },
+        { key: "news", label: "News" },
+      ]
       : [
-          { key: "overview", label: "Overview" },
-          { key: "analysis", label: "Analysis" },
-          { key: "news", label: "News" },
-        ];
+        { key: "overview", label: "Overview" },
+        { key: "analysis", label: "Analysis" },
+        { key: "news", label: "News" },
+      ];
 
   return (
     <AppShell>
@@ -578,11 +582,11 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                               className={cn(
                                 "rounded-full px-2 py-0.5 text-[10px] font-extrabold",
                                 detail.shield.verdict === "SAFE" &&
-                                  "bg-[#E3F1E9] text-[#156141]",
+                                "bg-[#E3F1E9] text-[#156141]",
                                 detail.shield.verdict === "CAUTION" &&
-                                  "bg-[#F8ECD6] text-[#9A5B13]",
+                                "bg-[#F8ECD6] text-[#9A5B13]",
                                 detail.shield.verdict === "AVOID" &&
-                                  "bg-[#F7E2E0] text-[#A62626]"
+                                "bg-[#F7E2E0] text-[#A62626]"
                               )}
                             >
                               {detail.shield.verdict}
@@ -926,12 +930,12 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                       {(detail.priceChangePct.h24 !== null ||
                         detail.priceChangePct.d7 !== null ||
                         detail.priceChangePct.d30 !== null) && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <ChangeBadge pct={detail.priceChangePct.h24} label="24h" />
-                          <ChangeBadge pct={detail.priceChangePct.d7} label="7d" />
-                          <ChangeBadge pct={detail.priceChangePct.d30} label="30d" />
-                        </div>
-                      )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <ChangeBadge pct={detail.priceChangePct.h24} label="24h" />
+                            <ChangeBadge pct={detail.priceChangePct.d7} label="7d" />
+                            <ChangeBadge pct={detail.priceChangePct.d30} label="30d" />
+                          </div>
+                        )}
 
                       <div className="grid gap-3 sm:grid-cols-2">
                         {detail.analysisSignals.map((sig) => (
@@ -1062,6 +1066,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                     <ShieldGatedSapaSwap
                       key={detail.mint}
                       audit={detail.shield}
+                      holdings={walletAddress ? walletHoldings : undefined}
                       onSwapSuccess={() => void refreshWalletData(walletAddress)}
                     />
                   ) : (
@@ -1214,6 +1219,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
             <ShieldGatedSapaSwap
               key={`mobile-${detail.mint}`}
               audit={detail.shield}
+              holdings={walletAddress ? walletHoldings : undefined}
               onSwapSuccess={() => {
                 setMobileSwapOpen(false);
                 void refreshWalletData(walletAddress);
@@ -1227,6 +1233,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
         asset={tradeModalSide ? tradeTarget : null}
         initialSide={tradeModalSide || "buy"}
         heldHolding={heldHolding}
+        holdings={walletAddress ? walletHoldings : undefined}
         rates={rates}
         onClose={() => setTradeModalSide(null)}
         onSuccess={() => void refreshWalletData(walletAddress)}

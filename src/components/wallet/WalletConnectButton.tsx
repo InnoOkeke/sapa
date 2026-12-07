@@ -35,7 +35,7 @@ export function WalletConnectButton() {
   useEffect(() => {
     if (!menuOpen) return;
 
-    const handleClickOutside = (event: MouseEvent) => {
+    const handleClickOutside = (event: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setMenuOpen(false);
       }
@@ -47,10 +47,10 @@ export function WalletConnectButton() {
       }
     };
 
-    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("pointerdown", handleClickOutside);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("pointerdown", handleClickOutside);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [menuOpen]);
@@ -73,7 +73,11 @@ export function WalletConnectButton() {
     return (
       <button
         type="button"
-        disabled
+        onClick={() => {
+          void disconnect().catch(() => {});
+          setVisible(true);
+        }}
+        title="Tap to switch wallet or retry connection"
         className="sapa-btn-primary h-10 min-h-[40px] px-4 text-xs opacity-90 sm:text-[13px]"
       >
         <Loader2 className="h-3.5 w-3.5 animate-spin" />

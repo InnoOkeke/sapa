@@ -114,6 +114,7 @@ function MarketsInner() {
   );
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
   const [holdings, setHoldings] = useState<WalletHolding[]>([]);
+  const [loadedWallet, setLoadedWallet] = useState("");
 
   const [loadingTab, setLoadingTab] = useState(false);
   const [tabError, setTabError] = useState<string | null>(null);
@@ -148,6 +149,7 @@ function MarketsInner() {
   const refreshWalletState = useCallback(async (addr: string) => {
     if (!addr) {
       setHoldings([]);
+      setLoadedWallet("");
       setWatchlist([]);
       return;
     }
@@ -160,6 +162,7 @@ function MarketsInner() {
     if (walletRes && walletRes.ok) {
       const wJson = (await walletRes.json()) as WalletSummaryResponse;
       setHoldings(wJson.holdings || []);
+      setLoadedWallet(addr);
     }
     if (watchRes && watchRes.ok) {
       const wlJson = (await watchRes.json()) as { items?: WatchlistEntry[] };
@@ -1421,6 +1424,7 @@ function MarketsInner() {
         asset={tradeModal?.asset || null}
         initialSide={tradeModal?.side || "buy"}
         heldHolding={tradeModal ? holdingsByMint.get(tradeModal.asset.mint) || null : null}
+        holdings={walletAddress && loadedWallet === walletAddress ? holdings : undefined}
         rates={rates}
         onClose={() => setTradeModal(null)}
         onSuccess={() => void refreshWalletState(walletAddress)}

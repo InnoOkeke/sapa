@@ -67,6 +67,28 @@ export async function getJupiterQuote(params: {
 }
 
 /**
+ * Translate Jupiter simulationError payloads into plain-English user errors.
+ */
+function formatSimulationError(simErr: unknown): string {
+  const raw =
+    typeof simErr === "string"
+      ? simErr
+      : typeof simErr === "object" && simErr !== null
+      ? `${(simErr as { errorCode?: string }).errorCode || ""} ${
+          (simErr as { error?: string }).error || ""
+        } ${JSON.stringify(simErr)}`
+      : String(simErr);
+
+  if (/InsufficientFundsForRent|InsufficientFunds|0x1\b/i.test(raw)) {
+    return "Insufficient SOL balance to cover the swap plus Solana account rent and network fees.";
+  }
+  if (/6001|0x1771|Slippage/i.test(raw)) {
+    return "Market price moved right before confirmation. Tap Swap again to fetch a fresh quote.";
+  }
+  return `Swap simulation failed before signing: ${raw.slice(0, 180)}`;
+}
+
+/**
  * Build an unsigned Mainnet Jupiter swap transaction ready for wallet signature.
  */
 export async function buildJupiterSwapTransaction(params: {
@@ -85,7 +107,13 @@ export async function buildJupiterSwapTransaction(params: {
       userPublicKey: params.userPublicKey,
       wrapAndUnwrapSol: true,
       dynamicComputeUnitLimit: true,
-      prioritizationFeeLamports: "auto",
+      dynamicSlippage: true,
+      prioritizationFeeLamports: {
+        priorityLevelWithMaxLamports: {
+          maxLamports: 1_000_000,
+          priorityLevel: "medium",
+        },
+      },
       ...(params.destinationTokenAccount
         ? { destinationTokenAccount: params.destinationTokenAccount }
         : {}),
@@ -101,7 +129,12 @@ export async function buildJupiterSwapTransaction(params: {
   const data = (await res.json()) as {
     swapTransaction?: string;
     lastValidBlockHeight?: number;
+    simulationError?: { errorCode?: string; error?: string } | string | null;
   };
+
+  if (data.simulationError) {
+    throw new Error(formatSimulationError(data.simulationError));
+  }
 
   if (!data.swapTransaction) {
     throw new Error("Jupiter did not return a swapTransaction payload.");

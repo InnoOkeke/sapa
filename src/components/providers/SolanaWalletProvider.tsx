@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useCallback, useMemo } from "react";
 import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react";
 import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
 import { PhantomWalletAdapter, SolflareWalletAdapter } from "@solana/wallet-adapter-wallets";
@@ -19,9 +19,15 @@ export function SolanaWalletProvider({ children }: { children: React.ReactNode }
     []
   );
 
+  const onError = useCallback((error: Error) => {
+    if (process.env.NODE_ENV !== "production") {
+      console.warn("Solana wallet adapter error:", error.message);
+    }
+  }, []);
+
   return (
     <ConnectionProvider endpoint={MAINNET_ENDPOINT}>
-      <WalletProvider wallets={wallets} autoConnect>
+      <WalletProvider wallets={wallets} autoConnect onError={onError}>
         <WalletModalProvider>{children}</WalletModalProvider>
       </WalletProvider>
     </ConnectionProvider>
