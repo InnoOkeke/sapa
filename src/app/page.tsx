@@ -32,10 +32,10 @@ const FEATURES = [
   },
   {
     href: "/guard",
-    badge: "Guard & Grow",
-    title: "Pre-swap safety & real Solana stocks",
+    badge: "SAPA Swap & Stocks",
+    title: "Shield-checked swaps & real Solana stocks",
     description:
-      "Check mint/freeze risk, holder concentration, and pool depth before buying — or park earnings in live Solana tokenized stocks.",
+      "Every token runs through SAPA Shield (mint/freeze risk, holders, pool depth) before unlocking SAPA Swap — plus live Solana tokenized stocks.",
     icon: ShieldCheck,
     tone: "bg-[#E3F1E9] text-[#1B4332]",
   },
@@ -94,7 +94,7 @@ export default function LandingPage() {
               Get Paid
             </Link>
             <Link href="/guard" className="transition hover:text-[#181613]">
-              Guard &amp; Stocks
+              SAPA Swap
             </Link>
             <Link href="/tax" className="transition hover:text-[#181613]">
               Tax

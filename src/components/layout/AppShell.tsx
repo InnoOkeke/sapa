@@ -5,16 +5,15 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ReceiptText, Send, ShieldCheck, Wallet } from "lucide-react";
 import { CoinGeckoBadge, SapaWordmark } from "@/components/icons/sapa-icons";
-import { useCurrency } from "@/components/providers/CurrencyProvider";
+import { CurrencySelector } from "@/components/layout/CurrencySelector";
 import { WalletConnectButton } from "@/components/wallet/WalletConnectButton";
-import { SUPPORTED_CURRENCIES, type FiatCurrencyCode } from "@/lib/currencies";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
-  { href: "/pocket", label: "Pocket", icon: Wallet },
-  { href: "/pay", label: "Get Paid", icon: Send },
-  { href: "/guard", label: "Guard", icon: ShieldCheck },
-  { href: "/tax", label: "Tax", icon: ReceiptText },
+  { href: "/pocket", label: "Pocket", mobileLabel: "Pocket", icon: Wallet },
+  { href: "/pay", label: "Get Paid", mobileLabel: "Get Paid", icon: Send },
+  { href: "/guard", label: "SAPA Swap", mobileLabel: "Swap", icon: ShieldCheck },
+  { href: "/tax", label: "Tax", mobileLabel: "Tax", icon: ReceiptText },
 ] as const;
 
 function DesktopNav() {
@@ -56,7 +55,7 @@ function BottomNav() {
       className="fixed inset-x-0 bottom-3 z-40 mx-auto max-w-md px-4 md:hidden"
     >
       <div className="grid grid-cols-4 gap-1 rounded-full border border-[#E5DEC9] bg-[#FBF9F4]/95 p-1.5 shadow-[0_10px_30px_rgba(24,22,19,0.1)] backdrop-blur-md">
-        {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+      {NAV_ITEMS.map(({ href, mobileLabel, icon: Icon }) => {
           const active = pathname === href || pathname.startsWith(`${href}/`);
           return (
             <Link
@@ -70,7 +69,7 @@ function BottomNav() {
               )}
             >
               <Icon className="h-4 w-4" strokeWidth={2.2} />
-              <span>{label}</span>
+              <span>{mobileLabel}</span>
             </Link>
           );
         })}
@@ -94,8 +93,6 @@ export function AppShell({
   maxWidth?: "default" | "narrow";
   children: React.ReactNode;
 }) {
-  const { currency, setCurrency } = useCurrency();
-
   return (
     <div className="min-h-screen bg-[#F4EFE6] text-[#181613] pb-28 md:pb-14">
       <header className="sticky top-0 z-30 border-b border-[#E5DEC9] bg-[#F4EFE6]/90 backdrop-blur-md">
@@ -109,21 +106,7 @@ export function AppShell({
           </Suspense>
 
           <div className="flex items-center gap-2">
-            <label htmlFor="sapa-currency-select" className="sr-only">
-              Local currency
-            </label>
-            <select
-              id="sapa-currency-select"
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value as FiatCurrencyCode)}
-              className="h-[40px] cursor-pointer rounded-full border border-[#DDD4C0] bg-[#FBF9F4] px-3 text-xs font-semibold text-[#181613] outline-none transition hover:border-[#1B4332]/45 focus:border-[#1B4332]"
-            >
-              {SUPPORTED_CURRENCIES.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.code} ({item.symbol})
-                </option>
-              ))}
-            </select>
+            <CurrencySelector />
 
             <WalletConnectButton />
           </div>

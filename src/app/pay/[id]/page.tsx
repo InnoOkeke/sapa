@@ -2,7 +2,7 @@
 
 import { Suspense, use, useCallback, useEffect, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { AlertCircle, CheckCircle2, ExternalLink, Loader2, ShieldAlert } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, ExternalLink, Loader2, ShieldAlert } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { signAndSendBase64Transaction } from "@/lib/client-solana";
 import { formatFiat } from "@/lib/currencies";
@@ -347,18 +347,21 @@ function InvoiceCheckoutInner({
                     No non-zero Solana Mainnet balances found in your connected wallet.
                   </p>
                 ) : (
-                  <select
-                    value={selectedMint}
-                    onChange={(e) => setSelectedMint(e.target.value)}
-                    className="sapa-select w-full px-4 py-3 text-sm font-bold"
-                  >
-                    {activeHoldings.map((h) => (
-                      <option key={h.mint} value={h.mint}>
-                        {h.symbol} — Balance:{" "}
-                        {h.uiAmount.toLocaleString("en-US", { maximumFractionDigits: 4 })}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={selectedMint}
+                      onChange={(e) => setSelectedMint(e.target.value)}
+                      className="sapa-select w-full cursor-pointer appearance-none pl-4 pr-10 py-3 text-sm font-bold"
+                    >
+                      {activeHoldings.map((h) => (
+                        <option key={h.mint} value={h.mint}>
+                          {h.symbol} — Balance:{" "}
+                          {h.uiAmount.toLocaleString("en-US", { maximumFractionDigits: 4 })}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#655F56]" />
+                  </div>
                 )}
 
                 {loadingQuote && (

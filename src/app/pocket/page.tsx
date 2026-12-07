@@ -298,7 +298,7 @@ export default function PocketPage() {
                     </p>
                     <p className="mt-1 text-xs text-[#655F56]">
                       {filter === "stock"
-                        ? "Browse live Solana tokenized stocks in Guard & Grow to park earnings."
+                        ? "Browse live Solana tokenized stocks in SAPA Swap to park earnings."
                         : "This wallet has zero non-zero Mainnet balances in this category."}
                     </p>
                     {filter === "stock" && (

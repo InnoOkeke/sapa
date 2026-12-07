@@ -28,9 +28,9 @@ Instead of forcing everyday freelancers to juggle five separate crypto dashboard
    - Generates a scannable **QR code**, mobile checkout link (`/pay/[id]`), and shareable **Solana Blink** (`/api/actions/pay/[id]`).
    - Clients connect their wallet, pick **any liquid token they hold**, verify Solana DEX pool liquidity, and settle **exact USDC directly to the freelancer** via **Jupiter**.
 
-3. **SAPA Shield & Live Solana Tokenized Stocks (`/guard`)**
-   - **SAPA Shield:** Paste any Solana mint (or search by ticker) for a plain-English **SAFE / CAUTION / AVOID** verdict covering mint authority, freeze authority, top-10 holder concentration, pool liquidity, pool age, and recent DEX buy/sell pressure — complete with a **1-tap Mainnet Jupiter swap** and shareable **Check Blink** (`/api/actions/check/[mint]`).
-   - **Live Solana Tokenized Stocks (RWAs):** Dynamically fetches real tokenized equities deployed on Solana Mainnet, comparing each token's **live onchain DEX price** against its **real-world reference price** and pool depth before swapping.
+3. **SAPA Swap (Shield-Gated Swaps) & Live Solana Tokenized Stocks (`/guard`)**
+   - **Shield-First SAPA Swap:** Every swap is gated behind a live **SAPA Shield** check. Paste any Solana mint (or search by ticker) for a plain-English **SAFE / CAUTION / AVOID** verdict covering mint authority, freeze authority, top-10 holder concentration, pool liquidity, pool age, and recent DEX buy/sell pressure before unlocking **SAPA Swap** (routed via Jupiter Mainnet), plus a shareable **Check Blink** (`/api/actions/check/[mint]`).
+   - **Live Solana Tokenized Stocks (RWAs):** Dynamically fetches real tokenized equities deployed on Solana Mainnet, comparing each token's **live onchain DEX price** against its **real-world reference price** and pool depth, with 1-tap **Shield Check & SAPA Swap**.
 
 4. **Timestamped Receipts & Tax (`/tax`)**
    - Merges settled SAPA invoices from Neon Postgres with live CoinGecko Solana DEX trades into a local-fiat ledger with **Export CSV** and **Print / Save PDF** support.

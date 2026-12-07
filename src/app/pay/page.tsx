@@ -7,6 +7,7 @@ import { QRCodeSVG } from "qrcode.react";
 import {
   AlertCircle,
   Check,
+  ChevronDown,
   Copy,
   ExternalLink,
   Plus,
@@ -173,17 +174,20 @@ export default function PayPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label className="text-[11px] font-semibold text-[#655F56]">Currency</label>
-                <select
-                  value={invoiceCurrency}
-                  onChange={(e) => setCurrencyOverride(e.target.value as FiatCurrencyCode)}
-                  className="sapa-select mt-1 w-full px-3 py-2.5 text-sm font-bold"
-                >
-                  {SUPPORTED_CURRENCIES.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.code} ({c.symbol})
-                    </option>
-                  ))}
-                </select>
+                <div className="relative mt-1">
+                  <select
+                    value={invoiceCurrency}
+                    onChange={(e) => setCurrencyOverride(e.target.value as FiatCurrencyCode)}
+                    className="sapa-select w-full cursor-pointer appearance-none pl-3.5 pr-10 py-2.5 text-sm font-bold"
+                  >
+                    {SUPPORTED_CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} ({c.symbol})
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#655F56]" />
+                </div>
               </div>
 
               <div className="sm:col-span-2">

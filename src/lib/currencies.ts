@@ -46,3 +46,14 @@ export function formatFiat(amount: number, currencyCode: FiatCurrencyCode): stri
     maximumFractionDigits: Math.abs(amount) >= 1000 ? 0 : 2,
   }).format(amount);
 }
+
+/**
+ * Format USD liquidity or volume compactly for mobile cards ($1.4M, $320K).
+ */
+export function formatCompactUsd(value: number): string {
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`;
+  if (abs >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `$${(value / 1_000).toFixed(1)}K`;
+  return `$${Math.round(value)}`;
+}
