@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Send, ShieldCheck, TrendingUp, Wallet } from "lucide-react";
+import { AlertsBellButton } from "@/components/alerts/AlertsBellButton";
 import { CoinGeckoBadge, SapaWordmark } from "@/components/icons/sapa-icons";
 import { CurrencySelector } from "@/components/layout/CurrencySelector";
 import { PwaInstallBanner } from "@/components/layout/PwaInstallBanner";
@@ -106,8 +107,10 @@ export function AppShell({
             <DesktopNav />
           </Suspense>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <CurrencySelector />
+
+            <AlertsBellButton />
 
             <WalletConnectButton />
           </div>

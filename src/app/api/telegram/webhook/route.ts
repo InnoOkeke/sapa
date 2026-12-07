@@ -70,7 +70,7 @@ export async function POST(req: Request) {
       } else if (isTelegramConfigured()) {
         await sendTelegramMessage(
           chatId,
-          `👋 Welcome to SAPA Price Alerts!\nYour Telegram Chat ID is: ${chatId}\n\nPaste this ID in SAPA Pocket -> Price Alerts to connect your wallet, or tap "Open Telegram Bot" inside SAPA for 1-click linking.`
+          `👋 Welcome to SAPA Price Alerts!\nYour Telegram Chat ID is: ${chatId}\n\nPaste this ID in SAPA Markets -> Watchlist (or tap the Bell icon) to connect your wallet, or tap "Open Bot" inside SAPA for 1-click linking.`
         );
       }
       return NextResponse.json({ ok: true });
@@ -87,7 +87,7 @@ export async function POST(req: Request) {
         if (isTelegramConfigured()) {
           await sendTelegramMessage(
             chatId,
-            `No SAPA wallet is linked to Chat ID ${chatId} yet. Paste ${chatId} in SAPA Pocket -> Price Alerts.`
+            `No SAPA wallet is linked to Chat ID ${chatId} yet. Paste ${chatId} in SAPA Markets -> Watchlist (or tap the Bell icon).`
           );
         }
         return NextResponse.json({ ok: true });

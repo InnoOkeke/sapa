@@ -237,10 +237,10 @@ export function PriceAlertModal({
                 <span>{createdMsg}</span>
               </div>
               <Link
-                href="/pocket"
+                href="/markets?tab=watchlist"
                 className="inline-block font-bold underline"
               >
-                Manage alerts &amp; link Telegram in Pocket →
+                Manage alerts &amp; link Telegram in Watchlist →
               </Link>
             </div>
           )}

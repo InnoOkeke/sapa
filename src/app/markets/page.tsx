@@ -17,6 +17,7 @@ import {
   Star,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { AlertsPanel } from "@/components/alerts/AlertsPanel";
 import {
   AssetTradeModal,
   type TradeAssetTarget,
@@ -1354,19 +1355,38 @@ function MarketsInner() {
           </section>
         )}
 
-        {/* TAB 4: WATCHLIST (Neon Postgres) */}
-        {activeTab === "watchlist" && (
-          <WatchlistTabSection
-            walletAddress={walletAddress}
-            watchlist={filteredWatchlist}
-            holdingsByMint={holdingsByMint}
-            togglingMint={togglingMint}
-            onToggleStar={toggleStar}
-            onSelectTab={(tab) => setActiveTab(tab)}
-            onOpenTrade={(asset, side) => setTradeModal({ asset, side })}
-            toPrice={toPrice}
-          />
-        )}
+        {/* TAB 4: WATCHLIST & ALERTS */}
+        {activeTab === "watchlist" &&
+          (walletAddress ? (
+            <div className="grid items-start gap-5 lg:grid-cols-12">
+              <div className="lg:col-span-7">
+                <WatchlistTabSection
+                  walletAddress={walletAddress}
+                  watchlist={filteredWatchlist}
+                  holdingsByMint={holdingsByMint}
+                  togglingMint={togglingMint}
+                  onToggleStar={toggleStar}
+                  onSelectTab={(tab) => setActiveTab(tab)}
+                  onOpenTrade={(asset, side) => setTradeModal({ asset, side })}
+                  toPrice={toPrice}
+                />
+              </div>
+              <div className="lg:col-span-5">
+                <AlertsPanel walletAddress={walletAddress} currency={currency} fx={fx} />
+              </div>
+            </div>
+          ) : (
+            <WatchlistTabSection
+              walletAddress={walletAddress}
+              watchlist={filteredWatchlist}
+              holdingsByMint={holdingsByMint}
+              togglingMint={togglingMint}
+              onToggleStar={toggleStar}
+              onSelectTab={(tab) => setActiveTab(tab)}
+              onOpenTrade={(asset, side) => setTradeModal({ asset, side })}
+              toPrice={toPrice}
+            />
+          ))}
 
         <p className="text-center text-[11px] text-[#655F56]">
           Live market metrics in {currency} ({formatFiat(fx, currency)} = $1.00). Tap any

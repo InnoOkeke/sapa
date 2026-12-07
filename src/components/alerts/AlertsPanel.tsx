@@ -19,10 +19,14 @@ export function AlertsPanel({
   walletAddress,
   currency,
   fx,
+  embedded = false,
+  onAlertsUpdated,
 }: {
   walletAddress: string;
   currency: FiatCurrencyCode;
   fx: number;
+  embedded?: boolean;
+  onAlertsUpdated?: (counts: { active: number; triggered: number }) => void;
 }) {
   const [alerts, setAlerts] = useState<PriceAlertItem[]>([]);
   const [telegram, setTelegram] = useState<TelegramLinkSummary | null>(null);
@@ -31,24 +35,39 @@ export function AlertsPanel({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  const fetchAlerts = useCallback(async (addr: string) => {
-    if (!addr) return;
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/alerts?wallet=${encodeURIComponent(addr)}`, {
-        cache: "no-store",
+  const notifyCounts = useCallback(
+    (list: PriceAlertItem[]) => {
+      onAlertsUpdated?.({
+        active: list.filter((a) => a.status === "ACTIVE").length,
+        triggered: list.filter((a) => a.status === "TRIGGERED").length,
       });
-      if (!res.ok) return;
-      const json = (await res.json()) as {
-        alerts?: PriceAlertItem[];
-        telegram?: TelegramLinkSummary;
-      };
-      setAlerts(json.alerts || []);
-      setTelegram(json.telegram || null);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [onAlertsUpdated]
+  );
+
+  const fetchAlerts = useCallback(
+    async (addr: string) => {
+      if (!addr) return;
+      setLoading(true);
+      try {
+        const res = await fetch(`/api/alerts?wallet=${encodeURIComponent(addr)}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          alerts?: PriceAlertItem[];
+          telegram?: TelegramLinkSummary;
+        };
+        const nextList = json.alerts || [];
+        setAlerts(nextList);
+        setTelegram(json.telegram || null);
+        notifyCounts(nextList);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [notifyCounts]
+  );
 
   useEffect(() => {
     if (!walletAddress) return;
@@ -124,7 +143,9 @@ export function AlertsPanel({
         { method: "DELETE" }
       );
       if (res.ok) {
-        setAlerts((prev) => prev.filter((a) => a.id !== id));
+        const nextList = alerts.filter((a) => a.id !== id);
+        setAlerts(nextList);
+        notifyCounts(nextList);
       }
     } finally {
       setBusyAction(null);
@@ -139,7 +160,12 @@ export function AlertsPanel({
       : null;
 
   return (
-    <section className="sapa-card-soft space-y-3.5 p-5">
+    <section
+      className={cn(
+        "space-y-3.5",
+        !embedded && "sapa-card-soft p-5"
+      )}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Bell className="h-4 w-4 text-[#1B4332]" />
