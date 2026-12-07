@@ -8,9 +8,11 @@ import { PublicKey, Transaction } from "@solana/web3.js";
 import {
   USDC_DECIMALS,
   USDC_MINT,
+  WSOL_MINT,
   getSolanaConnection,
   getUsdcAtaStatus,
 } from "@/lib/server/solana";
+import type { ShieldSellSimulation } from "@/lib/types";
 
 const JUPITER_BASE = "https://lite-api.jup.ag/swap/v1";
 
@@ -33,6 +35,125 @@ export interface JupiterQuoteResponse {
     percent?: number;
   }>;
   [key: string]: unknown;
+}
+
+/**
+ * Simulate round-trip buy (0.1 SOL -> token) and reverse sell (token -> SOL) via Jupiter
+ * to detect honeypots, blocked sell routes, or excessive hidden transfer taxes.
+ */
+export async function simulateRoundTripSellability(
+  mint: string
+): Promise<ShieldSellSimulation> {
+  if (mint === WSOL_MINT || mint === USDC_MINT) {
+    return {
+      tested: true,
+      canSell: true,
+      roundTripLossPct: 0,
+      status: "good",
+      summary: "Base Solana asset — freely tradable across all Solana DEXs.",
+    };
+  }
+
+  const probeLamports = 100_000_000; // 0.1 SOL
+  let buyQuote: JupiterQuoteResponse;
+  try {
+    buyQuote = await getJupiterQuote({
+      inputMint: WSOL_MINT,
+      outputMint: mint,
+      amountRaw: String(probeLamports),
+      swapMode: "ExactIn",
+      slippageBps: 100,
+    });
+  } catch {
+    return {
+      tested: false,
+      canSell: null,
+      roundTripLossPct: null,
+      status: "unknown",
+      summary: "No active Jupiter buy route found for 0.1 SOL.",
+    };
+  }
+
+  const boughtRaw = buyQuote.outAmount;
+  if (!boughtRaw || boughtRaw === "0") {
+    return {
+      tested: false,
+      canSell: null,
+      roundTripLossPct: null,
+      status: "unknown",
+      summary: "Buy route returned zero tokens — could not test reverse sell.",
+    };
+  }
+
+  let sellQuote: JupiterQuoteResponse;
+  try {
+    sellQuote = await getJupiterQuote({
+      inputMint: mint,
+      outputMint: WSOL_MINT,
+      amountRaw: boughtRaw,
+      swapMode: "ExactIn",
+      slippageBps: 100,
+    });
+  } catch {
+    return {
+      tested: true,
+      canSell: false,
+      roundTripLossPct: null,
+      status: "bad",
+      summary:
+        "Buy route exists, but Jupiter found NO sell route back to SOL — high honeypot/trap risk.",
+    };
+  }
+
+  const returnedLamports = Number(sellQuote.outAmount || "0");
+  if (!Number.isFinite(returnedLamports) || returnedLamports <= 0) {
+    return {
+      tested: true,
+      canSell: false,
+      roundTripLossPct: null,
+      status: "bad",
+      summary: "Reverse sell quote returned 0 SOL — exit route blocked or illiquid.",
+    };
+  }
+
+  const roundTripLossPct = Math.max(
+    0,
+    ((probeLamports - returnedLamports) / probeLamports) * 100
+  );
+
+  if (roundTripLossPct > 15) {
+    return {
+      tested: true,
+      canSell: true,
+      roundTripLossPct,
+      status: "bad",
+      summary: `Sellable back to SOL, but 0.1 SOL round-trip loses ${roundTripLossPct.toFixed(
+        1
+      )}% (hidden tax or severe slippage).`,
+    };
+  }
+
+  if (roundTripLossPct > 5) {
+    return {
+      tested: true,
+      canSell: true,
+      roundTripLossPct,
+      status: "warn",
+      summary: `Sellable via Jupiter with ~${roundTripLossPct.toFixed(
+        1
+      )}% 0.1 SOL round-trip spread/slippage.`,
+    };
+  }
+
+  return {
+    tested: true,
+    canSell: true,
+    roundTripLossPct,
+    status: "good",
+    summary: `Verified sellable back to SOL via Jupiter (${roundTripLossPct.toFixed(
+      2
+    )}% round-trip spread on 0.1 SOL).`,
+  };
 }
 
 /**

@@ -92,6 +92,23 @@ export interface ShieldCheckRow {
   status: "good" | "warn" | "bad" | "unknown";
   value: string;
   explanation: string;
+  whyItMatters?: string;
+}
+
+export interface ShieldSellSimulation {
+  tested: boolean;
+  canSell: boolean | null;
+  roundTripLossPct: number | null;
+  status: "good" | "warn" | "bad" | "unknown";
+  summary: string;
+}
+
+export interface ShieldHistorySummary {
+  previousVerdict: ShieldVerdict | null;
+  previousRiskScore: number | null;
+  previousScannedAt: string | null;
+  trend: "worsened" | "improved" | "unchanged" | "first_scan";
+  scanCount: number;
 }
 
 export interface TokenShieldReport {
@@ -120,6 +137,9 @@ export interface TokenShieldReport {
   recentBuysCount: number;
   recentSellsCount: number;
   recentSellVolumeSharePct: number | null;
+  riskScore: number;
+  sellSimulation: ShieldSellSimulation;
+  history?: ShieldHistorySummary;
   verdict: ShieldVerdict;
   verdictTitle: string;
   verdictSummary: string;
@@ -131,6 +151,35 @@ export interface TokenShieldReport {
     percentage: number;
     valueUsd: number | null;
   }>;
+}
+
+export interface WalletShieldScanItem {
+  mint: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  uiAmount: number;
+  valueUsd: number | null;
+  riskScore: number;
+  verdict: ShieldVerdict;
+  verdictTitle: string;
+  canSell: boolean | null;
+  roundTripLossPct: number | null;
+  liquidityUsd: number | null;
+  history?: ShieldHistorySummary;
+}
+
+export interface WalletShieldScanResponse {
+  walletAddress: string;
+  scannedAt: string;
+  scannedCount: number;
+  skippedBaseAssetsCount: number;
+  avoidCount: number;
+  cautionCount: number;
+  safeCount: number;
+  worsenedCount: number;
+  overallStatus: ShieldVerdict;
+  items: WalletShieldScanItem[];
 }
 
 export type TimeframeKey = "m5" | "h1" | "h6" | "h24";

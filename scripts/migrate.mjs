@@ -46,6 +46,18 @@ const statements = [
     created_at timestamptz NOT NULL DEFAULT now()
   )`,
   `CREATE INDEX IF NOT EXISTS idx_portfolio_snapshots_wallet_created ON portfolio_snapshots (wallet_address, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS shield_scans (
+    id bigserial PRIMARY KEY,
+    mint text NOT NULL,
+    symbol text NOT NULL,
+    verdict text NOT NULL,
+    risk_score integer NOT NULL,
+    liquidity_usd double precision,
+    can_sell boolean,
+    round_trip_loss_pct double precision,
+    scanned_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_shield_scans_mint_scanned ON shield_scans (mint, scanned_at DESC)`,
 ];
 
 for (const statement of statements) {

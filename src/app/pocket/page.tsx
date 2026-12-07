@@ -639,14 +639,21 @@ export default function PocketPage() {
                 </section>
               )}
 
-              <section className="grid grid-cols-2 gap-2.5">
-                <Link href="/pay" className="sapa-btn-primary px-4 py-2.5 text-xs">
+              <section className="grid grid-cols-3 gap-2">
+                <Link href="/pay" className="sapa-btn-primary px-3 py-2.5 text-xs">
                   <Send className="h-3.5 w-3.5" />
-                  Create Invoice
+                  Invoice
                 </Link>
-                <Link href="/markets" className="sapa-btn-secondary px-4 py-2.5 text-xs">
+                <Link href="/markets" className="sapa-btn-secondary px-3 py-2.5 text-xs">
                   <TrendingUp className="h-3.5 w-3.5 text-[#1B4332]" />
-                  Open Markets
+                  Markets
+                </Link>
+                <Link
+                  href="/guard?mode=wallet"
+                  className="sapa-btn-secondary px-3 py-2.5 text-xs"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#1B4332]" />
+                  Scan Risks
                 </Link>
               </section>
             </div>

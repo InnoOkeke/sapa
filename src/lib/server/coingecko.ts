@@ -1,5 +1,8 @@
 import { SUPPORTED_CURRENCIES, type FiatCurrencyCode } from "@/lib/currencies";
 import { cachedFetch, cachedFetchWithMeta, type CacheStatus } from "@/lib/server/cache";
+import { simulateRoundTripSellability } from "@/lib/server/jupiter";
+import { attachAndRecordShieldHistory } from "@/lib/server/shield-history";
+import { WHY_IT_MATTERS_BY_KEY, computeShieldScore } from "@/lib/shield-scoring";
 import type {
   AnalysisSignal,
   AssetChartResponse,
@@ -12,7 +15,6 @@ import type {
   MultiFiatRates,
   NewsArticle,
   ShieldCheckRow,
-  ShieldVerdict,
   TimeframeMetrics,
   TokenizedStockItem,
   TokenShieldReport,
@@ -337,7 +339,7 @@ export async function getTokensMultiMetadata(
  * Full live SAPA Shield pre-swap safety audit using Token Info, Top Holders, Pools, and Recent Trades.
  */
 export async function getTokenSafetyAudit(mint: string): Promise<TokenShieldReport> {
-  return cachedFetch<TokenShieldReport>(`sapa:shield:v1:${mint}`, 180, () =>
+  return cachedFetch<TokenShieldReport>(`sapa:shield:v2:${mint}`, 180, () =>
     computeTokenSafetyAudit(mint)
   );
 }
@@ -411,12 +413,24 @@ async function computeTokenSafetyAudit(mint: string): Promise<TokenShieldReport>
     }>;
   }
 
-  const [infoRes, holdersRes, poolsRes, multiMeta] = await Promise.allSettled([
+  const [infoRes, holdersRes, poolsRes, multiMeta, sellSimRes] = await Promise.allSettled([
     cgFetch<TokenInfoResp>(`/onchain/networks/solana/tokens/${mint}/info`, 180),
     cgFetch<TopHoldersResp>(`/onchain/networks/solana/tokens/${mint}/top_holders`, 180),
     cgFetch<TokenPoolsResp>(`/onchain/networks/solana/tokens/${mint}/pools?page=1`, 120),
     getTokensMultiMetadata([mint]),
+    simulateRoundTripSellability(mint),
   ]);
+
+  const sellSimulation =
+    sellSimRes.status === "fulfilled"
+      ? sellSimRes.value
+      : {
+          tested: false,
+          canSell: null,
+          roundTripLossPct: null,
+          status: "unknown" as const,
+          summary: "Reverse sell check unavailable right now.",
+        };
 
   const infoAttr = infoRes.status === "fulfilled" ? infoRes.value.data?.attributes : undefined;
   const metaFallback = multiMeta.status === "fulfilled" ? multiMeta.value[mint] : undefined;
@@ -483,7 +497,19 @@ async function computeTokenSafetyAudit(mint: string): Promise<TokenShieldReport>
     ? (Date.now() - new Date(poolCreatedAt).getTime()) / (1000 * 60 * 60 * 24)
     : null;
 
-  const checks: ShieldCheckRow[] = [
+  const rawChecks: ShieldCheckRow[] = [
+    {
+      key: "sell_simulation",
+      label: "Can you sell back to SOL? (Honeypot test)",
+      status: sellSimulation.status,
+      value:
+        sellSimulation.canSell === false
+          ? "Blocked (No Sell Route)"
+          : sellSimulation.roundTripLossPct !== null
+          ? `Sellable (${sellSimulation.roundTripLossPct.toFixed(1)}% round-trip cost)`
+          : "Route Unverified",
+      explanation: sellSimulation.summary,
+    },
     {
       key: "mint_authority",
       label: "Can creator print new tokens?",
@@ -601,35 +627,21 @@ async function computeTokenSafetyAudit(mint: string): Promise<TokenShieldReport>
     },
   ];
 
-  let verdict: ShieldVerdict = "SAFE";
-  let verdictTitle = "Looks healthy to swap";
-  let verdictSummary =
-    "Mint and freeze authorities are disabled and Solana pool liquidity is solid.";
+  const checks: ShieldCheckRow[] = rawChecks.map((row) => ({
+    ...row,
+    whyItMatters: WHY_IT_MATTERS_BY_KEY[row.key],
+  }));
 
-  if (
-    isHoneypot === "yes" ||
-    freezeAuth === "yes" ||
-    (liquidityUsd !== null && liquidityUsd < 15_000) ||
-    liquidityUsd === null
-  ) {
-    verdict = "AVOID";
-    verdictTitle = "High risk — think twice before swapping";
-    verdictSummary =
-      freezeAuth === "yes"
-        ? "Creator still holds freeze authority or pool liquidity is dangerously thin."
-        : "Liquidity is too thin or missing on Solana DEXs to exit safely.";
-  } else if (
-    mintAuth === "yes" ||
-    (liquidityUsd !== null && liquidityUsd < 100_000) ||
-    (top10HolderPct !== null && top10HolderPct > 65) ||
-    (poolAgeDays !== null && poolAgeDays < 7) ||
-    (recentSellVolumeSharePct !== null && recentSellVolumeSharePct > 75)
-  ) {
-    verdict = "CAUTION";
-    verdictTitle = "Proceed with caution";
-    verdictSummary =
-      "No hard block detected, but check holder concentration, mint authority, or pool depth before sizing up.";
-  }
+  const { riskScore, verdict, verdictTitle, verdictSummary } = computeShieldScore({
+    isHoneypot,
+    mintAuthority: mintAuth,
+    freezeAuthority: freezeAuth,
+    liquidityUsd,
+    top10HolderPct,
+    poolAgeDays,
+    recentSellVolumeSharePct,
+    sellSimulation,
+  });
 
   const topHolders =
     holdersRes.status === "fulfilled"
@@ -668,6 +680,8 @@ async function computeTokenSafetyAudit(mint: string): Promise<TokenShieldReport>
     recentBuysCount,
     recentSellsCount,
     recentSellVolumeSharePct,
+    riskScore,
+    sellSimulation,
     verdict,
     verdictTitle,
     verdictSummary,
@@ -1907,6 +1921,17 @@ export async function getAssetFullDetailCached(
       };
     }
   );
+
+  if (value.shield) {
+    const shieldWithHistory = await attachAndRecordShieldHistory(value.shield);
+    return {
+      data: {
+        ...value,
+        shield: shieldWithHistory,
+      },
+      cacheStatus,
+    };
+  }
 
   return { data: value, cacheStatus };
 }

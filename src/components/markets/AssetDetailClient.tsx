@@ -16,6 +16,7 @@ import {
   Copy,
   ExternalLink,
   Globe,
+  History,
   Info,
   Newspaper,
   Share2,
@@ -829,23 +830,52 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                               SAPA Shield Guard Report
                             </h2>
                           </div>
-                          <span
-                            className={cn(
-                              "rounded-full px-3 py-1 text-xs font-extrabold",
-                              detail.shield.verdict === "SAFE" &&
-                              "bg-[#156141] text-[#FBF9F4]",
-                              detail.shield.verdict === "CAUTION" &&
-                              "bg-[#9A5B13] text-[#FBF9F4]",
-                              detail.shield.verdict === "AVOID" &&
-                              "bg-[#A62626] text-[#FBF9F4]"
-                            )}
-                          >
-                            {detail.shield.verdict}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={cn(
+                                "rounded-full px-3 py-1 text-xs font-extrabold",
+                                detail.shield.verdict === "SAFE" &&
+                                  "bg-[#156141] text-[#FBF9F4]",
+                                detail.shield.verdict === "CAUTION" &&
+                                  "bg-[#9A5B13] text-[#FBF9F4]",
+                                detail.shield.verdict === "AVOID" &&
+                                  "bg-[#A62626] text-[#FBF9F4]"
+                              )}
+                            >
+                              {detail.shield.verdict}
+                            </span>
+                            <span className="font-mono-num rounded-full bg-[#FBF9F4] px-2.5 py-1 text-xs font-bold text-[#181613]">
+                              Score {detail.shield.riskScore}/100
+                            </span>
+                          </div>
                         </div>
-                        <p className="mt-2 text-xs leading-relaxed text-[#655F56]">
+                        <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#FBF9F4]/80">
+                          <div
+                            className={cn(
+                              "h-full rounded-full transition-all",
+                              detail.shield.verdict === "SAFE"
+                                ? "bg-[#156141]"
+                                : detail.shield.verdict === "CAUTION"
+                                ? "bg-[#9A5B13]"
+                                : "bg-[#A62626]"
+                            )}
+                            style={{ width: `${Math.max(4, detail.shield.riskScore)}%` }}
+                          />
+                        </div>
+                        <p className="mt-2.5 text-xs leading-relaxed text-[#655F56]">
                           {detail.shield.verdictSummary}
                         </p>
+                        {detail.shield.history?.trend === "worsened" && (
+                          <div className="mt-3 flex items-start gap-2 rounded-2xl border border-[#A62626]/30 bg-[#F7E2E0] p-3 text-xs text-[#A62626]">
+                            <History className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              <strong>Risk worsened since previous scan:</strong> shifted from{" "}
+                              {detail.shield.history.previousVerdict} (
+                              {detail.shield.history.previousRiskScore}/100) to{" "}
+                              {detail.shield.verdict} ({detail.shield.riskScore}/100).
+                            </span>
+                          </div>
+                        )}
 
                         <div className="mt-4 grid gap-3 sm:grid-cols-2">
                           {detail.shield.checks.map((c) => (
@@ -871,6 +901,11 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                               <p className="mt-1 text-[11px] leading-relaxed text-[#655F56]">
                                 {c.explanation}
                               </p>
+                              {c.whyItMatters && (
+                                <p className="mt-1.5 border-t border-[#E5DEC9]/70 pt-1.5 text-[10px] leading-relaxed text-[#655F56]">
+                                  {c.whyItMatters}
+                                </p>
+                              )}
                             </div>
                           ))}
                         </div>

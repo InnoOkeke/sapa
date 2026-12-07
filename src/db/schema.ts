@@ -1,5 +1,6 @@
 import {
   bigserial,
+  boolean,
   doublePrecision,
   index,
   integer,
@@ -117,3 +118,22 @@ export const portfolioSnapshots = pgTable(
 
 export type PortfolioSnapshotRecord = typeof portfolioSnapshots.$inferSelect;
 export type NewPortfolioSnapshot = typeof portfolioSnapshots.$inferInsert;
+
+export const shieldScans = pgTable(
+  "shield_scans",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    mint: text("mint").notNull(),
+    symbol: text("symbol").notNull(),
+    verdict: text("verdict").notNull(),
+    riskScore: integer("risk_score").notNull(),
+    liquidityUsd: doublePrecision("liquidity_usd"),
+    canSell: boolean("can_sell"),
+    roundTripLossPct: doublePrecision("round_trip_loss_pct"),
+    scannedAt: timestamp("scanned_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("idx_shield_scans_mint_scanned").on(table.mint, table.scannedAt)]
+);
+
+export type ShieldScanRecord = typeof shieldScans.$inferSelect;
+export type NewShieldScan = typeof shieldScans.$inferInsert;
