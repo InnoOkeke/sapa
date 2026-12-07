@@ -1,4 +1,5 @@
 import { SUPPORTED_CURRENCIES, type FiatCurrencyCode } from "@/lib/currencies";
+import { parseWalletPnlPayload, type HoldingPnl } from "@/lib/portfolio-stats";
 import { cachedFetch, cachedFetchWithMeta, type CacheStatus } from "@/lib/server/cache";
 import { simulateRoundTripSellability } from "@/lib/server/jupiter";
 import { attachAndRecordShieldHistory } from "@/lib/server/shield-history";
@@ -1150,18 +1151,9 @@ export async function getWalletPnlAndTrades(wallet: string): Promise<{
   realizedUsd: number;
   unrealizedUsd: number;
   totalTokensTracked: number;
+  tokenPnlByMint: Record<string, HoldingPnl>;
   trades: WalletTradeItem[];
 }> {
-  interface PnlResp {
-    data?: {
-      attributes?: {
-        total_realized_pnl_usd?: number | null;
-        total_unrealized_pnl_usd?: number | null;
-        total_tokens?: number | null;
-      };
-    };
-  }
-
   interface WalletTradesResp {
     data?: Array<{
       id?: string;
@@ -1179,11 +1171,19 @@ export async function getWalletPnlAndTrades(wallet: string): Promise<{
   }
 
   const [pnlRes, tradesRes] = await Promise.allSettled([
-    cgFetch<PnlResp>(`/onchain/wallets/${wallet}/pnl?networks=solana`, 60),
+    cgFetch<unknown>(`/onchain/wallets/${wallet}/pnl?networks=solana`, 60),
     cgFetch<WalletTradesResp>(`/onchain/networks/solana/wallets/${wallet}/trades`, 60),
   ]);
 
-  const pnlAttr = pnlRes.status === "fulfilled" ? pnlRes.value.data?.attributes : undefined;
+  const parsedPnl =
+    pnlRes.status === "fulfilled"
+      ? parseWalletPnlPayload(pnlRes.value)
+      : {
+          realizedUsd: 0,
+          unrealizedUsd: 0,
+          totalTokensTracked: 0,
+          tokenPnlByMint: {} as Record<string, HoldingPnl>,
+        };
   const rawTrades = tradesRes.status === "fulfilled" ? tradesRes.value.data || [] : [];
 
   const mintSet = new Set<string>();
@@ -1217,9 +1217,10 @@ export async function getWalletPnlAndTrades(wallet: string): Promise<{
   });
 
   return {
-    realizedUsd: pnlAttr?.total_realized_pnl_usd ?? 0,
-    unrealizedUsd: pnlAttr?.total_unrealized_pnl_usd ?? 0,
-    totalTokensTracked: pnlAttr?.total_tokens ?? 0,
+    realizedUsd: parsedPnl.realizedUsd,
+    unrealizedUsd: parsedPnl.unrealizedUsd,
+    totalTokensTracked: parsedPnl.totalTokensTracked,
+    tokenPnlByMint: parsedPnl.tokenPnlByMint,
     trades,
   };
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { portfolioSnapshots } from "@/db/schema";
+import { computeHoldingPnlWithContext } from "@/lib/portfolio-stats";
 import { cachedFetch } from "@/lib/server/cache";
 import {
   getLiveSolanaCommodities,
@@ -85,6 +86,11 @@ export async function GET(
         liquidityUsd: meta?.totalReserveUsd ?? meta?.topPoolReserveUsd ?? null,
         category,
         isToken2022: b.isToken2022,
+        pnl: computeHoldingPnlWithContext(
+          pnlAndTrades.tokenPnlByMint[b.mint],
+          b.uiAmount,
+          priceUsd
+        ),
       };
     });
 

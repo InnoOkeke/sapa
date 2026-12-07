@@ -7,18 +7,23 @@ import {
   AlertCircle,
   ArrowUpRight,
   ExternalLink,
+  Eye,
+  EyeOff,
   Newspaper,
   RefreshCw,
   Send,
+  Share2,
   ShieldCheck,
   Sparkles,
   TrendingUp,
   Wallet,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { PortfolioChart } from "@/components/pocket/PortfolioChart";
+import { ShareMoneyNoteModal } from "@/components/pocket/ShareMoneyNoteModal";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
-import { formatFiat } from "@/lib/currencies";
+import { formatFiat, formatTokenPrice } from "@/lib/currencies";
 import type {
   MultiFiatRates,
   NewsArticle,
@@ -34,6 +39,8 @@ export default function PocketPage() {
   const { currency } = useCurrency();
 
   const [filter, setFilter] = useState<HoldingFilter>("all");
+  const [hideBalances, setHideBalances] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [rates, setRates] = useState<MultiFiatRates | null>(() =>
     readClientCache<MultiFiatRates>("rates")
   );
@@ -238,15 +245,31 @@ export default function PocketPage() {
                     <Wallet className="h-3.5 w-3.5 text-[#1B4332]" />
                     {shortenAddress(activeAddress, 5)}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => void loadData(activeAddress)}
-                    disabled={loading}
-                    className="sapa-btn-secondary min-h-[36px] px-3.5 py-1.5 text-xs disabled:opacity-60"
-                  >
-                    <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-                    Refresh
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setHideBalances((v) => !v)}
+                      aria-label="Toggle balance visibility"
+                      title={hideBalances ? "Show balances" : "Hide balances"}
+                      className="sapa-btn-secondary min-h-[36px] px-3 py-1.5 text-xs"
+                    >
+                      {hideBalances ? (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
+                      {hideBalances ? "Hidden" : "Hide"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void loadData(activeAddress)}
+                      disabled={loading}
+                      className="sapa-btn-secondary min-h-[36px] px-3.5 py-1.5 text-xs disabled:opacity-60"
+                    >
+                      <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+                      Refresh
+                    </button>
+                  </div>
                 </div>
 
                 <p className="mt-5 text-xs font-semibold uppercase tracking-wider text-[#655F56]">
@@ -257,33 +280,51 @@ export default function PocketPage() {
                   <div className="mt-2 h-11 w-48 animate-pulse rounded-xl bg-[#EAE2D3]" />
                 ) : (
                   <p className="font-display font-mono-num mt-1 text-4xl font-extrabold tracking-tight text-[#181613] sm:text-5xl">
-                    {summary ? toFiat(summary.totalUsd) : formatFiat(0, currency)}
+                    {hideBalances
+                      ? "••••••"
+                      : summary
+                      ? toFiat(summary.totalUsd)
+                      : formatFiat(0, currency)}
                   </p>
                 )}
 
                 {summary && (
-                  <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    <div className="rounded-2xl bg-[#EAE2D3]/65 p-3.5">
-                      <p className="text-[11px] font-semibold text-[#655F56]">
-                        Stocks &amp; RWAs
-                      </p>
-                      <p className="font-mono-num mt-0.5 text-base font-bold text-[#181613]">
-                        {toFiat(summary.stocksUsd)}
-                      </p>
+                  <>
+                    <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <div className="rounded-2xl bg-[#EAE2D3]/65 p-3.5">
+                        <p className="text-[11px] font-semibold text-[#655F56]">
+                          Stocks &amp; RWAs
+                        </p>
+                        <p className="font-mono-num mt-0.5 text-base font-bold text-[#181613]">
+                          {hideBalances ? "••••" : toFiat(summary.stocksUsd)}
+                        </p>
+                      </div>
+                      <div className="rounded-2xl bg-[#EAE2D3]/65 p-3.5">
+                        <p className="text-[11px] font-semibold text-[#655F56]">Cash (Stables)</p>
+                        <p className="font-mono-num mt-0.5 text-base font-bold text-[#181613]">
+                          {hideBalances ? "••••" : toFiat(summary.stableUsd)}
+                        </p>
+                      </div>
+                      <div className="rounded-2xl bg-[#EAE2D3]/65 p-3.5">
+                        <p className="text-[11px] font-semibold text-[#655F56]">Crypto</p>
+                        <p className="font-mono-num mt-0.5 text-base font-bold text-[#181613]">
+                          {hideBalances ? "••••" : toFiat(summary.cryptoUsd)}
+                        </p>
+                      </div>
                     </div>
-                    <div className="rounded-2xl bg-[#EAE2D3]/65 p-3.5">
-                      <p className="text-[11px] font-semibold text-[#655F56]">Cash (Stables)</p>
-                      <p className="font-mono-num mt-0.5 text-base font-bold text-[#181613]">
-                        {toFiat(summary.stableUsd)}
-                      </p>
-                    </div>
-                    <div className="rounded-2xl bg-[#EAE2D3]/65 p-3.5">
-                      <p className="text-[11px] font-semibold text-[#655F56]">Crypto</p>
-                      <p className="font-mono-num mt-0.5 text-base font-bold text-[#181613]">
-                        {toFiat(summary.cryptoUsd)}
-                      </p>
-                    </div>
-                  </div>
+
+                    <PortfolioChart
+                      walletAddress={summary.walletAddress}
+                      currentTotalUsd={summary.totalUsd}
+                      currentStocksUsd={summary.stocksUsd}
+                      currentCryptoUsd={summary.cryptoUsd}
+                      currentStableUsd={summary.stableUsd}
+                      updatedAt={summary.updatedAt}
+                      currency={currency}
+                      fx={fx}
+                      hideBalances={hideBalances}
+                    />
+                  </>
                 )}
               </section>
 
@@ -379,6 +420,51 @@ export default function PocketPage() {
                               })}{" "}
                               {h.symbol}
                             </p>
+                            {h.pnl && (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                {h.pnl.avgBuyPriceUsd !== null && !hideBalances && (
+                                  <span className="font-mono-num rounded-full bg-[#EAE2D3]/75 px-2 py-0.5 text-[10px] font-semibold text-[#655F56]">
+                                    Avg {formatTokenPrice(h.pnl.avgBuyPriceUsd * fx, currency)}
+                                  </span>
+                                )}
+                                {h.pnl.unrealizedUsd !== null && (
+                                  <span
+                                    className={cn(
+                                      "font-mono-num rounded-full px-2 py-0.5 text-[10px] font-bold",
+                                      h.pnl.unrealizedUsd >= 0
+                                        ? "bg-[#E3F1E9] text-[#156141]"
+                                        : "bg-[#F7E2E0] text-[#A62626]"
+                                    )}
+                                  >
+                                    {hideBalances
+                                      ? h.pnl.unrealizedPct !== null
+                                        ? `Unrealized ${h.pnl.unrealizedPct >= 0 ? "+" : ""}${h.pnl.unrealizedPct.toFixed(1)}%`
+                                        : "Unrealized ••••"
+                                      : `${h.pnl.unrealizedUsd >= 0 ? "+" : ""}${toFiat(h.pnl.unrealizedUsd)}${
+                                          h.pnl.unrealizedPct !== null
+                                            ? ` (${h.pnl.unrealizedPct >= 0 ? "+" : ""}${h.pnl.unrealizedPct.toFixed(1)}%)`
+                                            : ""
+                                        }`}
+                                  </span>
+                                )}
+                                {h.pnl.realizedUsd !== null &&
+                                  Math.abs(h.pnl.realizedUsd) >= 0.01 && (
+                                    <span
+                                      className={cn(
+                                        "font-mono-num rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                                        h.pnl.realizedUsd >= 0
+                                          ? "bg-[#E3F1E9]/70 text-[#156141]"
+                                          : "bg-[#F7E2E0]/70 text-[#A62626]"
+                                      )}
+                                    >
+                                      Realized{" "}
+                                      {hideBalances
+                                        ? "••••"
+                                        : `${h.pnl.realizedUsd >= 0 ? "+" : ""}${toFiat(h.pnl.realizedUsd)}`}
+                                    </span>
+                                  )}
+                              </div>
+                            )}
                           </div>
                         </Link>
 
@@ -389,7 +475,11 @@ export default function PocketPage() {
                             }`}
                           >
                             <p className="font-mono-num text-sm font-bold text-[#181613]">
-                              {h.valueUsd !== null ? toFiat(h.valueUsd) : "Unpriced"}
+                              {hideBalances
+                                ? "••••"
+                                : h.valueUsd !== null
+                                ? toFiat(h.valueUsd)
+                                : "Unpriced"}
                             </p>
                             {h.change24hPct !== null && (
                               <p
@@ -434,14 +524,24 @@ export default function PocketPage() {
             <div className="space-y-5 lg:col-span-5">
               {summary && (
                 <section className="sapa-card p-6">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1B4332]">
                       <Sparkles className="h-4 w-4" />
                       Daily Money Note
                     </span>
-                    <span className="font-mono-num rounded-full bg-[#EAE2D3] px-2.5 py-0.5 text-[11px] font-semibold text-[#181613]">
-                      {summary.dailyDigest.tradesLast24h} swaps / 24h
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-num rounded-full bg-[#EAE2D3] px-2.5 py-0.5 text-[11px] font-semibold text-[#181613]">
+                        {summary.dailyDigest.tradesLast24h} swaps / 24h
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShareOpen(true)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#E5DEC9] bg-[#F4EFE6] px-2.5 py-1 text-[11px] font-bold text-[#1B4332] transition hover:border-[#1B4332]/40 hover:bg-[#E3F1E9]"
+                      >
+                        <Share2 className="h-3 w-3" />
+                        Share
+                      </button>
+                    </div>
                   </div>
                   <h2 className="font-display mt-3 text-lg font-bold text-[#181613]">
                     {summary.dailyDigest.headline}
@@ -479,8 +579,11 @@ export default function PocketPage() {
                             : "text-[#A62626]"
                         )}
                       >
-                        {summary.dailyDigest.change24hUsd >= 0 ? "+" : ""}
-                        {toFiat(summary.dailyDigest.change24hUsd)}
+                        {hideBalances
+                          ? "••••"
+                          : `${summary.dailyDigest.change24hUsd >= 0 ? "+" : ""}${toFiat(
+                              summary.dailyDigest.change24hUsd
+                            )}`}
                       </p>
                       {summary.dailyDigest.change24hPct !== null && (
                         <p
@@ -504,8 +607,11 @@ export default function PocketPage() {
                           summary.pnl.realizedUsd >= 0 ? "text-[#156141]" : "text-[#A62626]"
                         )}
                       >
-                        {summary.pnl.realizedUsd >= 0 ? "+" : ""}
-                        {toFiat(summary.pnl.realizedUsd)}
+                        {hideBalances
+                          ? "••••"
+                          : `${summary.pnl.realizedUsd >= 0 ? "+" : ""}${toFiat(
+                              summary.pnl.realizedUsd
+                            )}`}
                       </p>
                     </div>
                     <div>
@@ -516,8 +622,11 @@ export default function PocketPage() {
                           summary.pnl.unrealizedUsd >= 0 ? "text-[#156141]" : "text-[#A62626]"
                         )}
                       >
-                        {summary.pnl.unrealizedUsd >= 0 ? "+" : ""}
-                        {toFiat(summary.pnl.unrealizedUsd)}
+                        {hideBalances
+                          ? "••••"
+                          : `${summary.pnl.unrealizedUsd >= 0 ? "+" : ""}${toFiat(
+                              summary.pnl.unrealizedUsd
+                            )}`}
                       </p>
                     </div>
                   </div>
@@ -723,6 +832,16 @@ export default function PocketPage() {
           )}
         </section>
       </div>
+
+      {summary && (
+        <ShareMoneyNoteModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          summary={summary}
+          currency={currency}
+          fx={fx}
+        />
+      )}
     </AppShell>
   );
 }
