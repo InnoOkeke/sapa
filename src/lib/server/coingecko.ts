@@ -1002,13 +1002,15 @@ export async function getCryptoNews(perPage = 8): Promise<NewsArticle[]> {
   return data;
 }
 
-export async function getSolanaMarketTokensCached(mode: "trending" | "top_traded"): Promise<{
+export async function getSolanaMarketTokensCached(
+  mode: "trending" | "top_traded" | "new_pools"
+): Promise<{
   data: MarketTokenItem[];
   cacheStatus: CacheStatus;
 }> {
   const { value, cacheStatus } = await cachedFetchWithMeta<MarketTokenItem[]>(
     `sapa:market-tokens:v1:${mode}`,
-    120,
+    mode === "new_pools" ? 60 : 120,
     async () => {
       interface PoolsResp {
         data?: Array<{
@@ -1055,6 +1057,8 @@ export async function getSolanaMarketTokensCached(mode: "trending" | "top_traded
       const endpoint =
         mode === "top_traded"
           ? "/onchain/networks/solana/pools?include=base_token&sort=h24_volume_usd_desc&page=1"
+          : mode === "new_pools"
+          ? "/onchain/networks/solana/new_pools?include=base_token&page=1"
           : "/onchain/networks/solana/trending_pools?include=base_token&page=1";
 
       const resp = await rawCgFetch<PoolsResp>(endpoint);
@@ -1138,7 +1142,7 @@ export async function getSolanaMarketTokensCached(mode: "trending" | "top_traded
  * Fetch live trending or top-traded Solana DEX pools with multi-timeframe price changes and volumes.
  */
 export async function getSolanaMarketTokens(
-  mode: "trending" | "top_traded"
+  mode: "trending" | "top_traded" | "new_pools"
 ): Promise<MarketTokenItem[]> {
   const { data } = await getSolanaMarketTokensCached(mode);
   return data;

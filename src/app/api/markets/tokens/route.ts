@@ -5,10 +5,19 @@ import { getSolanaMarketTokensCached } from "@/lib/server/coingecko";
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const rawMode = (searchParams.get("mode") || "trending").trim();
-  const mode = rawMode === "top_traded" ? "top_traded" : "trending";
+  const mode =
+    rawMode === "top_traded"
+      ? "top_traded"
+      : rawMode === "new_pools"
+      ? "new_pools"
+      : "trending";
 
   try {
     const { data: tokens, cacheStatus } = await getSolanaMarketTokensCached(mode);
+    const headers =
+      mode === "new_pools"
+        ? cacheHeaders(30, 60, cacheStatus)
+        : cacheHeaders(60, 120, cacheStatus);
     return NextResponse.json(
       {
         updatedAt: new Date().toISOString(),
@@ -16,7 +25,7 @@ export async function GET(req: Request) {
         tokens,
       },
       {
-        headers: cacheHeaders(60, 120, cacheStatus),
+        headers,
       }
     );
   } catch (error) {

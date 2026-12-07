@@ -13,6 +13,7 @@ import {
   BadgeCheck,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   ExternalLink,
   Globe,
@@ -33,10 +34,12 @@ import {
   AssetTradeModal,
   type TradeAssetTarget,
 } from "@/components/markets/AssetTradeModal";
+import { StockPegCompareCard } from "@/components/markets/StockPegCompareCard";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
 import { ShieldGatedSapaSwap } from "@/components/swap/ShieldGatedSapaSwap";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
 import { formatCompactUsd, formatFiat, formatTokenPrice } from "@/lib/currencies";
+import { getUsMarketStatus } from "@/lib/market-utils";
 import type {
   AssetChartResponse,
   AssetDetailResponse,
@@ -117,6 +120,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
   const [mobileSwapOpen, setMobileSwapOpen] = useState(false);
 
   const [tradeModalSide, setTradeModalSide] = useState<"buy" | "sell" | null>(null);
+  const [usMarketStatus] = useState(() => getUsMarketStatus());
 
   const walletAddress = connected && publicKey ? publicKey.toBase58() : "";
 
@@ -471,6 +475,22 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                             {detail.issuer}
                           </span>
                         )}
+                        {detail.kind === "stock" && (
+                          <span
+                            title={usMarketStatus.detail}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold",
+                              usMarketStatus.tone === "green"
+                                ? "bg-[#E3F1E9] text-[#156141]"
+                                : usMarketStatus.tone === "amber"
+                                ? "bg-[#F8ECD6] text-[#9A5B13]"
+                                : "bg-[#EAE2D3] text-[#655F56]"
+                            )}
+                          >
+                            <Clock className="h-3 w-3" />
+                            {usMarketStatus.shortLabel}
+                          </span>
+                        )}
                       </div>
                       <p className="mt-0.5 truncate text-sm text-[#655F56]">{detail.name}</p>
                     </div>
@@ -686,7 +706,20 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                         )}
                       </section>
 
-                      {detail.referencePriceUsd !== null && (
+                      {detail.kind === "stock" && detail.referencePriceUsd !== null && (
+                        <StockPegCompareCard
+                          symbol={detail.symbol}
+                          referenceSymbol={detail.referenceSymbol || detail.symbol}
+                          issuer={detail.issuer}
+                          onchainPriceUsd={detail.priceUsd}
+                          referencePriceUsd={detail.referencePriceUsd}
+                          spreadPct={detail.spreadPct}
+                          currency={currency}
+                          fx={fx}
+                        />
+                      )}
+
+                      {detail.kind !== "stock" && detail.referencePriceUsd !== null && (
                         <section className="sapa-card-soft space-y-2.5 p-5 lg:hidden">
                           <p className="text-xs font-bold uppercase tracking-wide text-[#655F56]">
                             Real-World Peg Check

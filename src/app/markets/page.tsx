@@ -7,10 +7,13 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import {
   AlertCircle,
   BadgeCheck,
+  Clock,
   Loader2,
   RefreshCw,
+  Scale,
   Search,
   ShieldCheck,
+  Sparkles,
   Star,
   Wallet,
 } from "lucide-react";
@@ -22,6 +25,17 @@ import {
 import { useCurrency } from "@/components/providers/CurrencyProvider";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
 import { formatCompactUsd, formatFiat, formatTokenPrice } from "@/lib/currencies";
+import {
+  evaluateStockPeg,
+  filterAndSortCommodities,
+  filterAndSortStocks,
+  filterAndSortTokens,
+  getUsMarketStatus,
+  type CommoditySortKey,
+  type StockSortKey,
+  type TokenMinLiquidity,
+  type TokenSortKey,
+} from "@/lib/market-utils";
 import type {
   MarketCommodityItem,
   MarketTokenItem,
@@ -35,7 +49,7 @@ import type {
 import { cn, formatCompactAge } from "@/lib/utils";
 
 type MarketTab = "watchlist" | "tokens" | "stocks" | "commodities";
-type TokenMode = "trending" | "top_traded";
+type TokenMode = "trending" | "top_traded" | "new_pools";
 type StockClassFilter = "all" | "equity" | "etf";
 type CommodityIssuerFilter = "all" | "ondo" | "xstocks";
 
@@ -97,8 +111,17 @@ function MarketsInner() {
   const [searchQuery, setSearchQuery] = useState("");
   const [timeframe, setTimeframe] = useState<TimeframeKey>("h24");
   const [tokenMode, setTokenMode] = useState<TokenMode>("trending");
+  const [tokenSort, setTokenSort] = useState<TokenSortKey>("default");
+  const [minLiquidity, setMinLiquidity] = useState<TokenMinLiquidity>(0);
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [onlyUnder24h, setOnlyUnder24h] = useState(false);
+  const [ageReferenceMs, setAgeReferenceMs] = useState<number>(() => Date.now());
   const [stockFilter, setStockFilter] = useState<StockClassFilter>("all");
+  const [stockSort, setStockSort] = useState<StockSortKey>("default");
+  const [showStockCompare, setShowStockCompare] = useState(false);
   const [commodityFilter, setCommodityFilter] = useState<CommodityIssuerFilter>("all");
+  const [commoditySort, setCommoditySort] = useState<CommoditySortKey>("default");
+  const [usMarketStatus] = useState(() => getUsMarketStatus());
 
   const [rates, setRates] = useState<MultiFiatRates | null>(() =>
     readClientCache<MultiFiatRates>("rates")
@@ -421,35 +444,47 @@ function MarketsInner() {
 
   const q = trimmedQuery.toLowerCase();
 
-  const filteredTokens = tokens.filter(
-    (t) =>
-      !q ||
-      t.symbol.toLowerCase().includes(q) ||
-      t.name.toLowerCase().includes(q) ||
-      t.mint.toLowerCase().includes(q)
+  const filteredTokens = useMemo(
+    () =>
+      filterAndSortTokens(
+        tokens,
+        timeframe,
+        {
+          query: searchQuery,
+          minLiquidityUsd: minLiquidity,
+          verifiedOnly,
+          maxAgeHours: onlyUnder24h ? 24 : null,
+          nowMs: ageReferenceMs,
+        },
+        tokenSort
+      ),
+    [ageReferenceMs, minLiquidity, onlyUnder24h, searchQuery, timeframe, tokenSort, tokens, verifiedOnly]
   );
 
-  const filteredStocks = stocks.filter((s) => {
-    if (stockFilter !== "all" && s.assetClass !== stockFilter) return false;
-    if (!q) return true;
-    return (
-      s.symbol.toLowerCase().includes(q) ||
-      s.name.toLowerCase().includes(q) ||
-      s.referenceSymbol.toLowerCase().includes(q) ||
-      s.solanaMint.toLowerCase().includes(q)
-    );
-  });
+  const filteredStocks = useMemo(
+    () =>
+      filterAndSortStocks(
+        stocks,
+        timeframe,
+        { query: searchQuery, assetClass: stockFilter },
+        stockSort
+      ),
+    [searchQuery, stockFilter, stockSort, stocks, timeframe]
+  );
 
-  const filteredCommodities = commodities.filter((c) => {
-    if (commodityFilter !== "all" && c.issuerKey !== commodityFilter) return false;
-    if (!q) return true;
-    return (
-      c.symbol.toLowerCase().includes(q) ||
-      c.name.toLowerCase().includes(q) ||
-      c.issuer.toLowerCase().includes(q) ||
-      c.solanaMint.toLowerCase().includes(q)
-    );
-  });
+  const filteredCommodities = useMemo(
+    () =>
+      filterAndSortCommodities(
+        commodities,
+        timeframe,
+        { query: searchQuery, issuerKey: commodityFilter },
+        commoditySort
+      ),
+    [commodities, commodityFilter, commoditySort, searchQuery, timeframe]
+  );
+
+  const hasCustomTokenControls =
+    tokenSort !== "default" || minLiquidity !== 0 || verifiedOnly || onlyUnder24h;
 
   const filteredWatchlist = watchlist.filter(
     (w) =>
@@ -692,99 +727,229 @@ function MarketsInner() {
 
         {/* Sub-filters + Timeframe row per tab */}
         {activeTab === "tokens" && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="inline-flex items-center gap-1.5">
-              {(
-                [
-                  ["trending", "Trending"],
-                  ["top_traded", "Top Traded"],
-                ] as const
-              ).map(([m, label]) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setTokenMode(m)}
-                  className={cn(
-                    "cursor-pointer rounded-full px-4 py-1.5 text-xs font-bold transition",
-                    tokenMode === m
-                      ? "bg-[#181613] text-[#FBF9F4]"
-                      : "border border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] hover:text-[#181613]"
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="inline-flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ["trending", "Trending"],
+                    ["top_traded", "Top Traded"],
+                    ["new_pools", "New Pools"],
+                  ] as const
+                ).map(([m, label]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setTokenMode(m)}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1 rounded-full px-4 py-1.5 text-xs font-bold transition",
+                      tokenMode === m
+                        ? "bg-[#181613] text-[#FBF9F4]"
+                        : "border border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] hover:text-[#181613]"
+                    )}
+                  >
+                    {m === "new_pools" && <Sparkles className="h-3 w-3" />}
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="inline-flex items-center gap-1 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] p-1">
+                {TIMEFRAMES.map((tf) => (
+                  <button
+                    key={tf.key}
+                    type="button"
+                    onClick={() => setTimeframe(tf.key)}
+                    className={cn(
+                      "font-mono-num cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold transition",
+                      timeframe === tf.key
+                        ? "bg-[#1B4332] text-[#FBF9F4]"
+                        : "text-[#655F56] hover:text-[#181613]"
+                    )}
+                  >
+                    {tf.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="inline-flex items-center gap-1 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] p-1">
-              {TIMEFRAMES.map((tf) => (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Sort tokens"
+                value={tokenSort}
+                onChange={(e) => setTokenSort(e.target.value as TokenSortKey)}
+                className="cursor-pointer rounded-full border border-[#E5DEC9] bg-[#FBF9F4] px-3 py-1.5 text-xs font-bold text-[#181613] outline-none focus:border-[#1B4332]"
+              >
+                <option value="default">Sort: Featured</option>
+                <option value="change_desc">Top Gainers ({timeframe.toUpperCase()})</option>
+                <option value="change_asc">Top Losers ({timeframe.toUpperCase()})</option>
+                <option value="volume_desc">Highest Volume</option>
+                <option value="liquidity_desc">Highest Liquidity</option>
+                <option value="newest">Newest Pools</option>
+              </select>
+
+              <select
+                aria-label="Minimum liquidity filter"
+                value={minLiquidity}
+                onChange={(e) => setMinLiquidity(Number(e.target.value) as TokenMinLiquidity)}
+                className="cursor-pointer rounded-full border border-[#E5DEC9] bg-[#FBF9F4] px-3 py-1.5 text-xs font-bold text-[#181613] outline-none focus:border-[#1B4332]"
+              >
+                <option value={0}>Any Liquidity</option>
+                <option value={10000}>Liq $10K+</option>
+                <option value={50000}>Liq $50K+</option>
+                <option value={250000}>Liq $250K+</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setVerifiedOnly((v) => !v)}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold transition",
+                  verifiedOnly
+                    ? "border-[#1B4332] bg-[#E3F1E9] text-[#156141]"
+                    : "border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] hover:text-[#181613]"
+                )}
+              >
+                <BadgeCheck className="h-3.5 w-3.5" />
+                Verified
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAgeReferenceMs(Date.now());
+                  setOnlyUnder24h((v) => !v);
+                }}
+                className={cn(
+                  "cursor-pointer rounded-full border px-3 py-1.5 text-xs font-bold transition",
+                  onlyUnder24h
+                    ? "border-[#1B4332] bg-[#E3F1E9] text-[#156141]"
+                    : "border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] hover:text-[#181613]"
+                )}
+              >
+                &lt; 24h
+              </button>
+
+              {hasCustomTokenControls && (
                 <button
-                  key={tf.key}
                   type="button"
-                  onClick={() => setTimeframe(tf.key)}
-                  className={cn(
-                    "font-mono-num cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold transition",
-                    timeframe === tf.key
-                      ? "bg-[#1B4332] text-[#FBF9F4]"
-                      : "text-[#655F56] hover:text-[#181613]"
-                  )}
+                  onClick={() => {
+                    setTokenSort("default");
+                    setMinLiquidity(0);
+                    setVerifiedOnly(false);
+                    setOnlyUnder24h(false);
+                  }}
+                  className="cursor-pointer rounded-full bg-[#EAE2D3] px-3 py-1.5 text-xs font-bold text-[#181613] hover:bg-[#E5DEC9]"
                 >
-                  {tf.label}
+                  Reset
                 </button>
-              ))}
+              )}
             </div>
           </div>
         )}
 
         {activeTab === "stocks" && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="inline-flex items-center gap-1.5">
-              {(
-                [
-                  ["all", "All"],
-                  ["equity", "Equities"],
-                  ["etf", "ETFs"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setStockFilter(key)}
-                  className={cn(
-                    "cursor-pointer rounded-full px-4 py-1.5 text-xs font-bold transition",
-                    stockFilter === key
-                      ? "bg-[#181613] text-[#FBF9F4]"
-                      : "border border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] hover:text-[#181613]"
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="inline-flex items-center gap-1.5">
+                {(
+                  [
+                    ["all", "All"],
+                    ["equity", "Equities"],
+                    ["etf", "ETFs"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setStockFilter(key)}
+                    className={cn(
+                      "cursor-pointer rounded-full px-4 py-1.5 text-xs font-bold transition",
+                      stockFilter === key
+                        ? "bg-[#181613] text-[#FBF9F4]"
+                        : "border border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] hover:text-[#181613]"
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="inline-flex items-center gap-1 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] p-1">
+                {TIMEFRAMES.map((tf) => (
+                  <button
+                    key={tf.key}
+                    type="button"
+                    onClick={() => setTimeframe(tf.key)}
+                    className={cn(
+                      "font-mono-num cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold transition",
+                      timeframe === tf.key
+                        ? "bg-[#1B4332] text-[#FBF9F4]"
+                        : "text-[#655F56] hover:text-[#181613]"
+                    )}
+                  >
+                    {tf.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="inline-flex items-center gap-1 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] p-1">
-              {TIMEFRAMES.map((tf) => (
-                <button
-                  key={tf.key}
-                  type="button"
-                  onClick={() => setTimeframe(tf.key)}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5DEC9] bg-[#FBF9F4] px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span
                   className={cn(
-                    "font-mono-num cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold transition",
-                    timeframe === tf.key
-                      ? "bg-[#1B4332] text-[#FBF9F4]"
-                      : "text-[#655F56] hover:text-[#181613]"
+                    "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold",
+                    usMarketStatus.tone === "green"
+                      ? "bg-[#E3F1E9] text-[#156141]"
+                      : usMarketStatus.tone === "amber"
+                      ? "bg-[#F8ECD6] text-[#9A5B13]"
+                      : "bg-[#EAE2D3] text-[#655F56]"
                   )}
                 >
-                  {tf.label}
+                  <Clock className="h-3 w-3" />
+                  {usMarketStatus.label}
+                </span>
+                <span className="font-mono-num text-[11px] text-[#655F56]">
+                  {usMarketStatus.etTimeLabel} · Solana DEX trades 24/7
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Sort stocks"
+                  value={stockSort}
+                  onChange={(e) => setStockSort(e.target.value as StockSortKey)}
+                  className="cursor-pointer rounded-full border border-[#E5DEC9] bg-[#F4EFE6] px-3 py-1 text-xs font-bold text-[#181613] outline-none focus:border-[#1B4332]"
+                >
+                  <option value="default">Sort: Featured</option>
+                  <option value="change_desc">Top Gainers ({timeframe.toUpperCase()})</option>
+                  <option value="change_asc">Top Losers ({timeframe.toUpperCase()})</option>
+                  <option value="mcap_desc">Market Cap</option>
+                  <option value="spread_asc">Tightest Peg</option>
+                  <option value="liquidity_desc">Solana Liquidity</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => setShowStockCompare((v) => !v)}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition",
+                    showStockCompare
+                      ? "border-[#1B4332] bg-[#1B4332] text-[#FBF9F4]"
+                      : "border-[#E5DEC9] bg-[#F4EFE6] text-[#1B4332] hover:border-[#1B4332]/40"
+                  )}
+                >
+                  <Scale className="h-3.5 w-3.5" />
+                  Compare Pegs
                 </button>
-              ))}
+              </div>
             </div>
           </div>
         )}
 
         {activeTab === "commodities" && (
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="inline-flex items-center gap-1.5">
+            <div className="inline-flex flex-wrap items-center gap-1.5">
               {(
                 [
                   ["all", "All"],
@@ -806,6 +971,19 @@ function MarketsInner() {
                   {label}
                 </button>
               ))}
+
+              <select
+                aria-label="Sort commodities"
+                value={commoditySort}
+                onChange={(e) => setCommoditySort(e.target.value as CommoditySortKey)}
+                className="cursor-pointer rounded-full border border-[#E5DEC9] bg-[#FBF9F4] px-3 py-1.5 text-xs font-bold text-[#181613] outline-none focus:border-[#1B4332]"
+              >
+                <option value="default">Sort: Featured</option>
+                <option value="change_desc">Top Gainers ({timeframe.toUpperCase()})</option>
+                <option value="change_asc">Top Losers ({timeframe.toUpperCase()})</option>
+                <option value="volume_desc">Highest Volume</option>
+                <option value="liquidity_desc">Highest Liquidity</option>
+              </select>
             </div>
 
             <div className="inline-flex items-center gap-1 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] p-1">
@@ -838,6 +1016,15 @@ function MarketsInner() {
         {/* TAB 1: TOKENS */}
         {activeTab === "tokens" && (
           <section className="sapa-card overflow-hidden">
+            {tokenMode === "new_pools" && (
+              <div className="flex items-center gap-2 border-b border-[#E5DEC9] bg-[#F8ECD6]/75 px-3 py-2 text-[11px] font-semibold text-[#9A5B13] sm:px-5">
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Freshly launched Solana pools via CoinGecko. Tap any token to inspect SAPA
+                  Shield before swapping.
+                </span>
+              </div>
+            )}
             <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,0.9fr)_minmax(0,0.85fr)] items-center gap-2 border-b border-[#E5DEC9] bg-[#EAE2D3]/45 px-3 py-2.5 text-[11px] font-bold text-[#655F56] sm:px-5">
               <span>Token</span>
               <span className="text-right">Price / Δ%</span>
@@ -946,7 +1133,80 @@ function MarketsInner() {
 
         {/* TAB 2: STOCKS */}
         {activeTab === "stocks" && (
-          <section className="sapa-card overflow-hidden">
+          <div className="space-y-4">
+            {showStockCompare && filteredStocks.length > 0 && (
+              <section className="sapa-card overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5DEC9] bg-[#E3F1E9]/45 px-3 py-2.5 text-xs font-bold text-[#1B4332] sm:px-5">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Scale className="h-3.5 w-3.5" />
+                    Stock vs Token Peg Compare ({usMarketStatus.shortLabel})
+                  </span>
+                  <span className="text-[11px] font-normal text-[#655F56]">
+                    {usMarketStatus.detail}
+                  </span>
+                </div>
+                <div className="grid grid-cols-[minmax(0,1.15fr)_minmax(0,0.8fr)_minmax(0,0.8fr)_auto] items-center gap-2 border-b border-[#E5DEC9] bg-[#EAE2D3]/35 px-3 py-2 text-[11px] font-bold text-[#655F56] sm:px-5">
+                  <span>Stock / Token</span>
+                  <span className="text-right">Real-World</span>
+                  <span className="text-right">Solana DEX</span>
+                  <span className="text-right">Spread</span>
+                </div>
+                <div className="divide-y divide-[#E5DEC9]/70">
+                  {filteredStocks.map((stock) => {
+                    const peg = evaluateStockPeg({
+                      onchainPriceUsd: stock.onchainPriceUsd,
+                      referencePriceUsd: stock.referencePriceUsd,
+                      spreadPct: stock.spreadPct,
+                      symbol: stock.symbol,
+                      referenceSymbol: stock.referenceSymbol,
+                      marketSession: usMarketStatus.session,
+                    });
+                    return (
+                      <div
+                        key={`cmp-${stock.id}`}
+                        onClick={() =>
+                          router.push(
+                            `/markets/${encodeURIComponent(stock.solanaMint)}?kind=stock`
+                          )
+                        }
+                        className="grid cursor-pointer grid-cols-[minmax(0,1.15fr)_minmax(0,0.8fr)_minmax(0,0.8fr)_auto] items-center gap-2 px-3 py-2.5 text-xs transition hover:bg-[#F4EFE6]/70 sm:px-5"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-extrabold text-[#181613]">
+                            {stock.referenceSymbol} → {stock.symbol}
+                          </p>
+                          <p className="truncate text-[10px] text-[#655F56]">{stock.issuer}</p>
+                        </div>
+                        <p className="font-mono-num text-right font-semibold text-[#655F56]">
+                          {toPrice(stock.referencePriceUsd)}
+                        </p>
+                        <p className="font-mono-num text-right font-bold text-[#181613]">
+                          {toPrice(stock.onchainPriceUsd)}
+                        </p>
+                        <span
+                          className={cn(
+                            "font-mono-num rounded-full px-2 py-0.5 text-[10px] font-bold",
+                            peg.tone === "green"
+                              ? "bg-[#E3F1E9] text-[#156141]"
+                              : peg.tone === "amber"
+                              ? "bg-[#F8ECD6] text-[#9A5B13]"
+                              : peg.tone === "red"
+                              ? "bg-[#F7E2E0] text-[#A62626]"
+                              : "bg-[#EAE2D3] text-[#655F56]"
+                          )}
+                        >
+                          {peg.spreadPct !== null
+                            ? `${peg.spreadPct >= 0 ? "+" : ""}${peg.spreadPct.toFixed(2)}%`
+                            : "—"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            <section className="sapa-card overflow-hidden">
             <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_auto] items-center gap-2 border-b border-[#E5DEC9] bg-[#EAE2D3]/45 px-3 py-2.5 text-[11px] font-bold text-[#655F56] sm:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,0.7fr)_auto] sm:px-5">
               <span>Company</span>
               <span className="text-right">Price / Δ%</span>
@@ -1037,6 +1297,21 @@ function MarketsInner() {
                                 Held
                               </span>
                             )}
+                            {stock.spreadPct !== null && (
+                              <span
+                                className={cn(
+                                  "font-mono-num hidden rounded-full px-1.5 py-0.5 text-[9px] font-bold sm:inline-block",
+                                  Math.abs(stock.spreadPct) <= 0.5
+                                    ? "bg-[#E3F1E9] text-[#156141]"
+                                    : Math.abs(stock.spreadPct) <= 1.5
+                                    ? "bg-[#F8ECD6] text-[#9A5B13]"
+                                    : "bg-[#F7E2E0] text-[#A62626]"
+                                )}
+                              >
+                                vs {stock.referenceSymbol} {stock.spreadPct >= 0 ? "+" : ""}
+                                {stock.spreadPct.toFixed(2)}%
+                              </span>
+                            )}
                           </div>
                           <p className="truncate text-[11px] text-[#655F56]">{stock.name}</p>
                         </div>
@@ -1092,6 +1367,7 @@ function MarketsInner() {
               </div>
             )}
           </section>
+        </div>
         )}
 
         {/* TAB 3: COMMODITIES */}

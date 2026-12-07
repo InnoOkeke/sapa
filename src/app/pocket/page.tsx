@@ -30,7 +30,7 @@ import type {
   SwapReceiptItem,
   WalletSummaryResponse,
 } from "@/lib/types";
-import { cn, formatCompactAge, shortenAddress } from "@/lib/utils";
+import { cn, formatCompactAge } from "@/lib/utils";
 
 type HoldingFilter = "all" | "stock" | "crypto";
 
@@ -241,10 +241,9 @@ export default function PocketPage() {
             <div className="space-y-5 lg:col-span-7">
               <section className="sapa-card p-6 sm:p-7">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="sapa-pill">
-                    <Wallet className="h-3.5 w-3.5 text-[#1B4332]" />
-                    {shortenAddress(activeAddress, 5)}
-                  </span>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#655F56]">
+                    Total Pocket Value ({currency})
+                  </p>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -272,14 +271,10 @@ export default function PocketPage() {
                   </div>
                 </div>
 
-                <p className="mt-5 text-xs font-semibold uppercase tracking-wider text-[#655F56]">
-                  Total Pocket Value ({currency})
-                </p>
-
                 {loading && !summary ? (
                   <div className="mt-2 h-11 w-48 animate-pulse rounded-xl bg-[#EAE2D3]" />
                 ) : (
-                  <p className="font-display font-mono-num mt-1 text-4xl font-extrabold tracking-tight text-[#181613] sm:text-5xl">
+                  <p className="font-display font-mono-num mt-2 text-4xl font-extrabold tracking-tight text-[#181613] sm:text-5xl">
                     {hideBalances
                       ? "••••••"
                       : summary
