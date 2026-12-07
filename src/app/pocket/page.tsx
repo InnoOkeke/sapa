@@ -19,6 +19,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { AlertsPanel } from "@/components/alerts/AlertsPanel";
 import { PortfolioChart } from "@/components/pocket/PortfolioChart";
 import { ShareMoneyNoteModal } from "@/components/pocket/ShareMoneyNoteModal";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
@@ -704,6 +705,8 @@ export default function PocketPage() {
                   </div>
                 </section>
               )}
+
+              <AlertsPanel walletAddress={activeAddress} currency={currency} fx={fx} />
 
               {summary && summary.recentTrades.length > 0 && (
                 <section className="sapa-card-soft space-y-3 p-5">

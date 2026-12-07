@@ -11,6 +11,7 @@ import {
   ArrowDownUp,
   ArrowLeft,
   BadgeCheck,
+  Bell,
   Check,
   CheckCircle2,
   Clock,
@@ -29,6 +30,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { PriceAlertModal } from "@/components/alerts/PriceAlertModal";
 import { AssetPriceChart } from "@/components/markets/AssetPriceChart";
 import {
   AssetTradeModal,
@@ -120,6 +122,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
   const [mobileSwapOpen, setMobileSwapOpen] = useState(false);
 
   const [tradeModalSide, setTradeModalSide] = useState<"buy" | "sell" | null>(null);
+  const [alertModalOpen, setAlertModalOpen] = useState(false);
   const [usMarketStatus] = useState(() => getUsMarketStatus());
 
   const walletAddress = connected && publicKey ? publicKey.toBase58() : "";
@@ -375,6 +378,15 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                   )}
                 />
                 {isStarred ? "Starred" : "Watchlist"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAlertModalOpen(true)}
+                className="sapa-btn-secondary min-h-[38px] px-3.5 py-1.5 text-xs"
+              >
+                <Bell className="h-3.5 w-3.5 text-[#1B4332]" />
+                Alert
               </button>
 
               <button
@@ -1306,6 +1318,23 @@ export function AssetDetailClient({ mint }: { mint: string }) {
         onClose={() => setTradeModalSide(null)}
         onSuccess={() => void refreshWalletData(walletAddress)}
       />
+
+      {detail && alertModalOpen && (
+        <PriceAlertModal
+          key={`${detail.mint}-${currency}`}
+          open={alertModalOpen}
+          onClose={() => setAlertModalOpen(false)}
+          walletAddress={walletAddress}
+          mint={detail.mint}
+          assetKind={detail.kind}
+          symbol={detail.symbol}
+          name={detail.name}
+          imageUrl={detail.imageUrl}
+          currentPriceUsd={detail.priceUsd}
+          currency={currency}
+          fx={fx}
+        />
+      )}
     </AppShell>
   );
 }

@@ -948,30 +948,52 @@ function MarketsInner() {
         )}
 
         {activeTab === "commodities" && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="inline-flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  ["all", "All"],
-                  ["ondo", "Ondo"],
-                  ["xstocks", "xStocks"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setCommodityFilter(key)}
-                  className={cn(
-                    "cursor-pointer rounded-full px-4 py-1.5 text-xs font-bold transition",
-                    commodityFilter === key
-                      ? "bg-[#181613] text-[#FBF9F4]"
-                      : "border border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] hover:text-[#181613]"
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="inline-flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ["all", "All"],
+                    ["ondo", "Ondo"],
+                    ["xstocks", "xStocks"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setCommodityFilter(key)}
+                    className={cn(
+                      "cursor-pointer rounded-full px-4 py-1.5 text-xs font-bold transition",
+                      commodityFilter === key
+                        ? "bg-[#181613] text-[#FBF9F4]"
+                        : "border border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] hover:text-[#181613]"
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
 
+              <div className="inline-flex items-center gap-1 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] p-1">
+                {TIMEFRAMES.map((tf) => (
+                  <button
+                    key={tf.key}
+                    type="button"
+                    onClick={() => setTimeframe(tf.key)}
+                    className={cn(
+                      "font-mono-num cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold transition",
+                      timeframe === tf.key
+                        ? "bg-[#1B4332] text-[#FBF9F4]"
+                        : "text-[#655F56] hover:text-[#181613]"
+                    )}
+                  >
+                    {tf.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="Sort commodities"
                 value={commoditySort}
@@ -984,24 +1006,6 @@ function MarketsInner() {
                 <option value="volume_desc">Highest Volume</option>
                 <option value="liquidity_desc">Highest Liquidity</option>
               </select>
-            </div>
-
-            <div className="inline-flex items-center gap-1 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] p-1">
-              {TIMEFRAMES.map((tf) => (
-                <button
-                  key={tf.key}
-                  type="button"
-                  onClick={() => setTimeframe(tf.key)}
-                  className={cn(
-                    "font-mono-num cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold transition",
-                    timeframe === tf.key
-                      ? "bg-[#1B4332] text-[#FBF9F4]"
-                      : "text-[#655F56] hover:text-[#181613]"
-                  )}
-                >
-                  {tf.label}
-                </button>
-              ))}
             </div>
           </div>
         )}

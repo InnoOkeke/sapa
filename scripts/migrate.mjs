@@ -58,6 +58,33 @@ const statements = [
     scanned_at timestamptz NOT NULL DEFAULT now()
   )`,
   `CREATE INDEX IF NOT EXISTS idx_shield_scans_mint_scanned ON shield_scans (mint, scanned_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS telegram_links (
+    wallet_address text PRIMARY KEY,
+    chat_id text NOT NULL,
+    telegram_username text,
+    linked_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS price_alerts (
+    id text PRIMARY KEY,
+    wallet_address text NOT NULL,
+    mint text NOT NULL,
+    asset_kind text NOT NULL,
+    symbol text NOT NULL,
+    name text NOT NULL,
+    image_url text,
+    direction text NOT NULL,
+    target_price_usd double precision NOT NULL,
+    fiat_currency text NOT NULL DEFAULT 'USD',
+    target_price_fiat double precision,
+    telegram_chat_id text,
+    status text NOT NULL DEFAULT 'ACTIVE',
+    triggered_price_usd double precision,
+    last_error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    triggered_at timestamptz
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_price_alerts_wallet_created ON price_alerts (wallet_address, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_price_alerts_status ON price_alerts (status, created_at DESC)`,
 ];
 
 for (const statement of statements) {

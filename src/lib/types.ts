@@ -2,6 +2,12 @@ import type { FiatCurrencyCode } from "@/lib/currencies";
 import type { HoldingPnl } from "@/lib/portfolio-stats";
 
 export type {
+  AlertDirection,
+  AlertStatus,
+  PriceAlertItem,
+  TelegramLinkSummary,
+} from "@/lib/alerts";
+export type {
   HoldingPnl,
   PortfolioHistoryPoint,
   PortfolioHistoryRange,

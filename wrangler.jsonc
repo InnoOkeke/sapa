@@ -1,9 +1,12 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "sapa",
-  "main": ".open-next/worker.js",
+  "main": "./custom-worker.mjs",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
   "assets": {
     "binding": "ASSETS",
     "directory": ".open-next/assets"

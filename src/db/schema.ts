@@ -137,3 +137,42 @@ export const shieldScans = pgTable(
 
 export type ShieldScanRecord = typeof shieldScans.$inferSelect;
 export type NewShieldScan = typeof shieldScans.$inferInsert;
+
+export const telegramLinks = pgTable("telegram_links", {
+  walletAddress: text("wallet_address").primaryKey(),
+  chatId: text("chat_id").notNull(),
+  telegramUsername: text("telegram_username"),
+  linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type TelegramLinkRecord = typeof telegramLinks.$inferSelect;
+
+export const priceAlerts = pgTable(
+  "price_alerts",
+  {
+    id: text("id").primaryKey(),
+    walletAddress: text("wallet_address").notNull(),
+    mint: text("mint").notNull(),
+    assetKind: text("asset_kind").notNull(),
+    symbol: text("symbol").notNull(),
+    name: text("name").notNull(),
+    imageUrl: text("image_url"),
+    direction: text("direction").notNull(),
+    targetPriceUsd: doublePrecision("target_price_usd").notNull(),
+    fiatCurrency: text("fiat_currency").notNull().default("USD"),
+    targetPriceFiat: doublePrecision("target_price_fiat"),
+    telegramChatId: text("telegram_chat_id"),
+    status: text("status").notNull().default("ACTIVE"),
+    triggeredPriceUsd: doublePrecision("triggered_price_usd"),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    triggeredAt: timestamp("triggered_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("idx_price_alerts_wallet_created").on(table.walletAddress, table.createdAt),
+    index("idx_price_alerts_status").on(table.status, table.createdAt),
+  ]
+);
+
+export type PriceAlertRecord = typeof priceAlerts.$inferSelect;
+export type NewPriceAlert = typeof priceAlerts.$inferInsert;
