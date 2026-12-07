@@ -228,7 +228,7 @@ export function AlertsPanel({
                 </a>
               )}
             </div>
-            <p className="text-[11px] leading-relaxed text-[#655F56]">
+            <p className="text-[11px] leading-relaxed text-[#655F56] break-words">
               {telegram?.botUsername ? (
                 <>
                   Tap <span className="font-semibold text-[#181613]">Open Bot</span> to link{" "}
@@ -245,19 +245,19 @@ export function AlertsPanel({
               )}{" "}
               Alerts are checked every 5 minutes by Cloudflare Cron.
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-center gap-2">
               <input
                 type="text"
                 value={chatIdInput}
                 onChange={(e) => setChatIdInput(e.target.value)}
-                placeholder="Numeric Telegram Chat ID (e.g. 123456789)"
+                placeholder="Chat ID (e.g. 123456789)"
                 className="sapa-input font-mono-num min-w-0 flex-1 bg-[#F4EFE6]/60 px-3 py-1.5 text-xs text-[#181613]"
               />
               <button
                 type="button"
                 onClick={() => void handleTelegramAction("link")}
                 disabled={!chatIdInput.trim() || busyAction !== null}
-                className="sapa-btn-primary px-3.5 py-1.5 text-[11px] disabled:opacity-50"
+                className="sapa-btn-primary shrink-0 px-3.5 py-1.5 text-[11px] disabled:opacity-50"
               >
                 {busyAction === "tg-link" ? "..." : "Link"}
               </button>

@@ -46,13 +46,15 @@ export function CurrencySelector() {
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-label={`Local currency ${currencyMeta.name}`}
-        className="inline-flex h-10 cursor-pointer items-center gap-3 rounded-full border border-[#DDD4C0] bg-[#FBF9F4] pl-2.5 pr-3.5 text-xs font-semibold text-[#181613] shadow-[0_1px_4px_rgba(24,22,19,0.05)] transition hover:border-[#1B4332]/45 hover:bg-[#EFE9DC]"
+        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#DDD4C0] bg-[#FBF9F4] pl-1.5 pr-2 text-xs font-semibold text-[#181613] shadow-[0_1px_4px_rgba(24,22,19,0.05)] transition hover:border-[#1B4332]/45 hover:bg-[#EFE9DC] sm:h-10 sm:gap-3 sm:pl-2.5 sm:pr-3.5"
       >
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-[#EAE2D3] px-1.5 text-[11px] font-bold text-[#181613]">
             {currencyMeta.symbol}
           </span>
-          <span className="font-mono-num font-bold tracking-tight">{currency}</span>
+          <span className="font-mono-num hidden font-bold tracking-tight sm:inline">
+            {currency}
+          </span>
         </span>
         <ChevronDown
           className={cn(
@@ -66,7 +68,7 @@ export function CurrencySelector() {
         <div
           role="listbox"
           aria-label="Choose local currency"
-          className="absolute right-0 z-50 mt-2 w-56 rounded-3xl border border-[#E5DEC9] bg-[#FBF9F4] p-1.5 shadow-[0_14px_34px_rgba(24,22,19,0.12)]"
+          className="absolute right-0 z-50 mt-2 w-56 max-w-[calc(100vw-24px)] rounded-3xl border border-[#E5DEC9] bg-[#FBF9F4] p-1.5 shadow-[0_14px_34px_rgba(24,22,19,0.12)]"
         >
           {SUPPORTED_CURRENCIES.map((item) => {
             const active = item.code === currency;

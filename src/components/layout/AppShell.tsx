@@ -54,7 +54,7 @@ function BottomNav() {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="fixed inset-x-0 bottom-3 z-40 mx-auto max-w-md px-4 md:hidden"
+      className="fixed inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 mx-auto max-w-md px-3 transform-gpu md:hidden"
     >
       <div className="grid grid-cols-4 gap-1 rounded-full border border-[#E5DEC9] bg-[#FBF9F4]/95 p-1.5 shadow-[0_10px_30px_rgba(24,22,19,0.1)] backdrop-blur-md">
       {NAV_ITEMS.map(({ href, mobileLabel, icon: Icon }) => {
@@ -98,7 +98,7 @@ export function AppShell({
   return (
     <div className="min-h-screen bg-[#F4EFE6] text-[#181613] pb-28 md:pb-14">
       <header className="sticky top-0 z-30 border-b border-[#E5DEC9] bg-[#F4EFE6]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-6 sm:py-3 lg:px-8">
           <Link href="/" aria-label="SAPA Home" className="shrink-0">
             <SapaWordmark />
           </Link>
@@ -107,7 +107,7 @@ export function AppShell({
             <DesktopNav />
           </Suspense>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <CurrencySelector />
 
             <AlertsBellButton />

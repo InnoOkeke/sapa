@@ -1,10 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { WalletReadyState, type WalletName } from "@solana/wallet-adapter-base";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { Check, ExternalLink, Smartphone, Wallet, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+const subscribe = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
 
 export function WalletPickerModal({
   open,
@@ -13,6 +18,7 @@ export function WalletPickerModal({
   open: boolean;
   onClose: () => void;
 }) {
+  const mounted = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
   const { wallets, wallet: activeWallet, select } = useWallet();
   const [currentUrl] = useState<string>(() =>
     typeof window !== "undefined"
@@ -20,7 +26,16 @@ export function WalletPickerModal({
       : "https://sapa.inno-okeke.workers.dev"
   );
 
-  if (!open) return null;
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open]);
+
+  if (!open || !mounted || typeof document === "undefined") return null;
 
   const detectedWallets = wallets.filter(
     (w) => w.readyState === WalletReadyState.Installed
@@ -44,16 +59,16 @@ export function WalletPickerModal({
     currentUrl
   )}?ref=${encodeURIComponent("https://sapa.inno-okeke.workers.dev")}`;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#181613]/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center overflow-hidden bg-[#181613]/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Choose a Solana wallet"
       onClick={onClose}
     >
       <div
-        className="sapa-card w-full max-w-md rounded-b-none p-5 sm:rounded-3xl sm:p-6"
+        className="sapa-card max-h-[85dvh] w-full max-w-md overflow-y-auto overflow-x-hidden rounded-t-3xl rounded-b-none p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-3xl sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2">
@@ -184,6 +199,7 @@ export function WalletPickerModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

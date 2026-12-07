@@ -39,10 +39,10 @@ export function SapaWordmark({
   light?: boolean;
 }) {
   return (
-    <span className={`inline-flex items-center gap-2.5 select-none ${className}`}>
-      <SapaMarkIcon className="h-8 w-8 shrink-0" />
+    <span className={`inline-flex items-center gap-1.5 select-none sm:gap-2.5 ${className}`}>
+      <SapaMarkIcon className="h-7 w-7 shrink-0 sm:h-8 sm:w-8" />
       <span
-        className={`font-display text-[1.45rem] font-extrabold tracking-tight lowercase ${
+        className={`font-display text-[1.2rem] font-extrabold tracking-tight lowercase sm:text-[1.45rem] ${
           light ? "text-[#FBF9F4]" : "text-[#181613]"
         }`}
       >

@@ -61,7 +61,7 @@ export function WalletConnectButton() {
       <button
         type="button"
         disabled
-        className="sapa-btn-primary h-10 min-h-[40px] px-4 text-xs sm:text-[13px]"
+        className="sapa-btn-primary h-9 min-h-[36px] px-3 text-xs sm:h-10 sm:min-h-[40px] sm:px-4 sm:text-[13px]"
       >
         <Wallet className="h-3.5 w-3.5" />
         <span className="sm:hidden">Connect</span>
@@ -80,7 +80,7 @@ export function WalletConnectButton() {
             setPickerOpen(true);
           }}
           title="Tap to switch wallet or retry connection"
-          className="sapa-btn-primary h-10 min-h-[40px] px-4 text-xs opacity-90 sm:text-[13px]"
+          className="sapa-btn-primary h-9 min-h-[36px] px-3 text-xs opacity-90 sm:h-10 sm:min-h-[40px] sm:px-4 sm:text-[13px]"
         >
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           <span>Connecting...</span>
@@ -96,7 +96,7 @@ export function WalletConnectButton() {
         <button
           type="button"
           onClick={() => setPickerOpen(true)}
-          className="sapa-btn-primary h-10 min-h-[40px] px-4 text-xs sm:text-[13px]"
+          className="sapa-btn-primary h-9 min-h-[36px] px-3 text-xs sm:h-10 sm:min-h-[40px] sm:px-4 sm:text-[13px]"
         >
           <Wallet className="h-3.5 w-3.5" />
           <span className="sm:hidden">Connect</span>
@@ -124,9 +124,15 @@ export function WalletConnectButton() {
         onClick={() => setMenuOpen((prev) => !prev)}
         aria-expanded={menuOpen}
         aria-haspopup="menu"
-        className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-[#DDD4C0] bg-[#FBF9F4] px-3 text-xs font-semibold text-[#181613] shadow-[0_1px_4px_rgba(24,22,19,0.05)] transition hover:border-[#1B4332]/45 hover:bg-[#EFE9DC]"
+        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#DDD4C0] bg-[#FBF9F4] px-2.5 text-xs font-semibold text-[#181613] shadow-[0_1px_4px_rgba(24,22,19,0.05)] transition hover:border-[#1B4332]/45 hover:bg-[#EFE9DC] sm:h-10 sm:gap-2 sm:px-3"
       >
-        <span className="h-2 w-2 rounded-full bg-[#156141]" aria-hidden="true" />
+        <span
+          className={cn(
+            "h-2 w-2 rounded-full bg-[#156141]",
+            walletIcon && "hidden sm:inline-block"
+          )}
+          aria-hidden="true"
+        />
         {walletIcon && (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -135,7 +141,12 @@ export function WalletConnectButton() {
             className="h-4 w-4 rounded-full object-contain"
           />
         )}
-        <span className="font-mono-num font-bold">{shortenAddress(address, 4)}</span>
+        <span className="font-mono-num font-bold sm:hidden">
+          {shortenAddress(address, 3)}
+        </span>
+        <span className="font-mono-num hidden font-bold sm:inline">
+          {shortenAddress(address, 4)}
+        </span>
         <ChevronDown
           className={cn(
             "h-3.5 w-3.5 text-[#655F56] transition-transform duration-150",
@@ -147,7 +158,7 @@ export function WalletConnectButton() {
       {menuOpen && (
         <div
           role="menu"
-          className="absolute right-0 z-50 mt-2 w-60 rounded-3xl border border-[#E5DEC9] bg-[#FBF9F4] p-2 shadow-[0_14px_34px_rgba(24,22,19,0.12)]"
+          className="absolute right-0 z-50 mt-2 w-60 max-w-[calc(100vw-24px)] rounded-3xl border border-[#E5DEC9] bg-[#FBF9F4] p-2 shadow-[0_14px_34px_rgba(24,22,19,0.12)]"
         >
           <div className="mb-1.5 rounded-2xl bg-[#F4EFE6] px-3 py-2.5">
             <p className="text-[11px] font-semibold text-[#655F56]">{walletName}</p>

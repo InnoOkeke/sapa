@@ -29,6 +29,7 @@ export const viewport: Viewport = {
   themeColor: "#1B4332",
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
 };
 
 export const metadata: Metadata = {
@@ -53,9 +54,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${bricolage.variable} ${jakarta.variable} ${jetbrains.variable} h-full antialiased`}
+      className={`${bricolage.variable} ${jakarta.variable} ${jetbrains.variable} antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#F4EFE6] text-[#181613]">
+      <body className="min-h-dvh flex flex-col bg-[#F4EFE6] text-[#181613]">
         <SolanaWalletProvider>
           <CurrencyProvider>{children}</CurrencyProvider>
         </SolanaWalletProvider>

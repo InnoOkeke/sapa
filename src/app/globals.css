@@ -46,13 +46,14 @@
 html {
   background-color: var(--color-beige);
   color: var(--color-espresso);
+  overflow-x: clip;
 }
 
 body {
   background-color: var(--color-beige);
   color: var(--color-espresso);
   font-family: var(--font-sans);
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .font-display {
