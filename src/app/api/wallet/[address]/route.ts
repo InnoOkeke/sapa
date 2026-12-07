@@ -64,7 +64,7 @@ export async function GET(
         symbol: b.mint === WSOL_MINT ? "SOL" : meta?.symbol || defaultSymbol,
         name: b.mint === WSOL_MINT ? "Solana" : meta?.name || defaultName,
         imageUrl: meta?.imageUrl || null,
-        decimals: b.decimals,
+        decimals: b.mint === WSOL_MINT ? 9 : meta?.decimals ?? b.decimals,
         uiAmount: b.uiAmount,
         rawAmount: b.rawAmount,
         priceUsd,

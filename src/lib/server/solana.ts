@@ -1,13 +1,11 @@
-import {
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-  getAssociatedTokenAddressSync,
-} from "@solana/spl-token";
-import { Connection, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { Connection, PublicKey } from "@solana/web3.js";
 
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const USDC_DECIMALS = 6;
+
+const JUPITER_BALANCES_BASE = "https://lite-api.jup.ag/ultra/v1/balances";
 
 export function getSolanaConnection(): Connection {
   const rpcUrl =
@@ -34,84 +32,64 @@ export interface OnchainRawBalance {
   isToken2022: boolean;
 }
 
+function inferDecimals(rawAmount: string, uiAmount: number): number {
+  const rawNum = Number(rawAmount);
+  if (!Number.isFinite(rawNum) || uiAmount <= 0 || rawNum < uiAmount) {
+    return 0;
+  }
+  return Math.max(0, Math.min(12, Math.round(Math.log10(rawNum / uiAmount))));
+}
+
 /**
- * Fetch live SOL, SPL, and Token-2022 balances from Solana Mainnet-Beta.
+ * Fetch live SOL, SPL, and Token-2022 balances from Solana Mainnet via Jupiter Ultra Balances API.
  */
 export async function getWalletBalances(walletAddress: string): Promise<OnchainRawBalance[]> {
-  const owner = new PublicKey(walletAddress);
-  const connection = getSolanaConnection();
+  // Validate address format before querying upstream
+  const owner = new PublicKey(walletAddress).toBase58();
+  const res = await fetch(`${JUPITER_BALANCES_BASE}/${encodeURIComponent(owner)}`, {
+    headers: { accept: "application/json" },
+    cache: "no-store",
+  });
 
-  const [lamports, splAccounts, token2022Accounts] = await Promise.all([
-    connection.getBalance(owner, "confirmed"),
-    connection.getParsedTokenAccountsByOwner(
-      owner,
-      { programId: TOKEN_PROGRAM_ID },
-      "confirmed"
-    ),
-    connection.getParsedTokenAccountsByOwner(
-      owner,
-      { programId: TOKEN_2022_PROGRAM_ID },
-      "confirmed"
-    ),
-  ]);
-
-  const byMint = new Map<string, OnchainRawBalance>();
-
-  if (lamports > 0) {
-    byMint.set(WSOL_MINT, {
-      mint: WSOL_MINT,
-      decimals: 9,
-      uiAmount: lamports / LAMPORTS_PER_SOL,
-      rawAmount: String(lamports),
-      isToken2022: false,
-    });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(
+      `Failed to fetch Solana Mainnet balances (${res.status}): ${body.slice(0, 180)}`
+    );
   }
 
-  const collectAccounts = (
-    accounts: typeof splAccounts.value,
-    isToken2022: boolean
-  ) => {
-    for (const acc of accounts) {
-      const parsed = acc.account.data.parsed as {
-        info?: {
-          mint?: string;
-          tokenAmount?: {
-            amount?: string;
-            decimals?: number;
-            uiAmount?: number | null;
-          };
-        };
-      };
-      const mint = parsed.info?.mint;
-      const tokenAmount = parsed.info?.tokenAmount;
-      if (!mint || !tokenAmount) continue;
+  const data = (await res.json()) as Record<
+    string,
+    { amount?: string; uiAmount?: number; slot?: number; isFrozen?: boolean }
+  >;
 
-      const rawStr = tokenAmount.amount || "0";
-      const uiAmount = tokenAmount.uiAmount ?? 0;
-      const decimals = tokenAmount.decimals ?? 0;
-      if (uiAmount <= 0 || rawStr === "0") continue;
+  const balances: OnchainRawBalance[] = [];
 
-      const existing = byMint.get(mint);
-      if (existing) {
-        const sumRaw = BigInt(existing.rawAmount) + BigInt(rawStr);
-        existing.rawAmount = sumRaw.toString();
-        existing.uiAmount += uiAmount;
-      } else {
-        byMint.set(mint, {
-          mint,
-          decimals,
-          uiAmount,
-          rawAmount: rawStr,
-          isToken2022,
-        });
-      }
+  for (const [key, entry] of Object.entries(data)) {
+    const rawAmount = entry?.amount || "0";
+    const uiAmount = typeof entry?.uiAmount === "number" ? entry.uiAmount : 0;
+    if (uiAmount <= 0 || rawAmount === "0") continue;
+
+    if (key === "SOL") {
+      balances.push({
+        mint: WSOL_MINT,
+        decimals: 9,
+        uiAmount,
+        rawAmount,
+        isToken2022: false,
+      });
+    } else {
+      balances.push({
+        mint: key,
+        decimals: inferDecimals(rawAmount, uiAmount),
+        uiAmount,
+        rawAmount,
+        isToken2022: false,
+      });
     }
-  };
+  }
 
-  collectAccounts(splAccounts.value, false);
-  collectAccounts(token2022Accounts.value, true);
-
-  return Array.from(byMint.values());
+  return balances;
 }
 
 /**
