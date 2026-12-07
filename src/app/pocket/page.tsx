@@ -120,7 +120,7 @@ export default function PocketPage() {
   return (
     <AppShell
       title="Your Pocket"
-      subtitle={`Live Solana Mainnet balances, weekly plain-English digest, and market news in ${currency}.`}
+      subtitle={`Live Solana Mainnet balances, daily plain-English money note, and market news in ${currency}.`}
     >
       <div className="space-y-6">
         {error && (
@@ -159,7 +159,7 @@ export default function PocketPage() {
               </h2>
               <p className="mt-2 max-w-lg text-sm leading-relaxed text-[#655F56]">
                 Tap Connect Wallet above to see your real Mainnet SOL, SPL tokens,
-                tokenized stocks, commodities, and weekly PnL in {currency}.
+                tokenized stocks, commodities, and daily PnL in {currency}.
               </p>
             </section>
 
@@ -387,27 +387,72 @@ export default function PocketPage() {
               </section>
             </div>
 
-            {/* Right Column: Weekly Note + Recent Trades + Actions */}
+            {/* Right Column: Daily Note + Recent Trades + Actions */}
             <div className="space-y-5 lg:col-span-5">
               {summary && (
                 <section className="sapa-card p-6">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1B4332]">
                       <Sparkles className="h-4 w-4" />
-                      Weekly Money Note
+                      Daily Money Note
                     </span>
                     <span className="font-mono-num rounded-full bg-[#EAE2D3] px-2.5 py-0.5 text-[11px] font-semibold text-[#181613]">
-                      {summary.weeklyDigest.tradesLast7d} swaps / 7d
+                      {summary.dailyDigest.tradesLast24h} swaps / 24h
                     </span>
                   </div>
                   <h2 className="font-display mt-3 text-lg font-bold text-[#181613]">
-                    {summary.weeklyDigest.headline}
+                    {summary.dailyDigest.headline}
                   </h2>
                   <p className="mt-1.5 text-sm leading-relaxed text-[#655F56]">
-                    {summary.weeklyDigest.details}
+                    {summary.dailyDigest.details}
                   </p>
 
-                  <div className="mt-5 grid grid-cols-2 gap-3 border-t border-[#E5DEC9] pt-4">
+                  {summary.dailyDigest.topMoverSymbol &&
+                    summary.dailyDigest.topMoverChange24hPct !== null && (
+                      <div className="mt-3">
+                        <span
+                          className={cn(
+                            "font-mono-num inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold",
+                            summary.dailyDigest.topMoverChange24hPct >= 0
+                              ? "bg-[#E3F1E9] text-[#156141]"
+                              : "bg-[#F7E2E0] text-[#A62626]"
+                          )}
+                        >
+                          Top Mover: {summary.dailyDigest.topMoverSymbol}{" "}
+                          {summary.dailyDigest.topMoverChange24hPct >= 0 ? "+" : ""}
+                          {summary.dailyDigest.topMoverChange24hPct.toFixed(2)}%
+                        </span>
+                      </div>
+                    )}
+
+                  <div className="mt-5 grid grid-cols-3 gap-3 border-t border-[#E5DEC9] pt-4">
+                    <div>
+                      <p className="text-[11px] font-medium text-[#655F56]">24h Move</p>
+                      <p
+                        className={cn(
+                          "font-mono-num text-sm font-bold",
+                          summary.dailyDigest.change24hUsd >= 0
+                            ? "text-[#156141]"
+                            : "text-[#A62626]"
+                        )}
+                      >
+                        {summary.dailyDigest.change24hUsd >= 0 ? "+" : ""}
+                        {toFiat(summary.dailyDigest.change24hUsd)}
+                      </p>
+                      {summary.dailyDigest.change24hPct !== null && (
+                        <p
+                          className={cn(
+                            "font-mono-num text-[11px] font-semibold",
+                            summary.dailyDigest.change24hPct >= 0
+                              ? "text-[#156141]"
+                              : "text-[#A62626]"
+                          )}
+                        >
+                          {summary.dailyDigest.change24hPct >= 0 ? "+" : ""}
+                          {summary.dailyDigest.change24hPct.toFixed(2)}%
+                        </p>
+                      )}
+                    </div>
                     <div>
                       <p className="text-[11px] font-medium text-[#655F56]">Realized PnL</p>
                       <p

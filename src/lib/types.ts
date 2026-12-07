@@ -54,11 +54,15 @@ export interface WalletSummaryResponse {
     totalTokensTracked: number;
   };
   recentTrades: WalletTradeItem[];
-  weeklyDigest: {
+  dailyDigest: {
     headline: string;
     details: string;
-    tradesLast7d: number;
-    volume7dUsd: number;
+    tradesLast24h: number;
+    volume24hUsd: number;
+    change24hUsd: number;
+    change24hPct: number | null;
+    topMoverSymbol: string | null;
+    topMoverChange24hPct: number | null;
     biggestHoldingSymbol: string | null;
   };
 }

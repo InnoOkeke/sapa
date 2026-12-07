@@ -16,7 +16,7 @@ const FEATURES = [
     badge: "Pocket & News",
     title: "Your Solana money in plain English",
     description:
-      "Connect your Mainnet wallet to see crypto, stocks, and commodities priced in your local currency — plus your weekly PnL note and live CoinGecko news.",
+      "Connect your Mainnet wallet to see crypto, stocks, and commodities priced in your local currency — plus your daily PnL note and live CoinGecko news.",
     icon: Wallet,
     tone: "bg-[#E3F1E9] text-[#1B4332]",
   },

@@ -100,14 +100,38 @@ export async function GET(
       else cryptoUsd += v;
     }
 
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    const tradesLast7d = pnlAndTrades.trades.filter(
-      (t) => new Date(t.timestamp).getTime() >= sevenDaysAgo
+    const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    const tradesLast24h = pnlAndTrades.trades.filter(
+      (t) => new Date(t.timestamp).getTime() >= oneDayAgo
     );
-    const volume7dUsd = tradesLast7d.reduce((acc, t) => acc + t.volumeUsd, 0);
+    const volume24hUsd = tradesLast24h.reduce((acc, t) => acc + t.volumeUsd, 0);
     const biggest = holdings[0] || null;
 
-    let headline = "Your Solana pocket is ready";
+    let currentPricedUsd = 0;
+    let prevTotalUsd = 0;
+    let topMover: (typeof holdings)[number] | null = null;
+    for (const h of holdings) {
+      if (h.valueUsd !== null && h.valueUsd > 0 && h.change24hPct !== null) {
+        const ratio = 1 + h.change24hPct / 100;
+        if (ratio > 0.01) {
+          currentPricedUsd += h.valueUsd;
+          prevTotalUsd += h.valueUsd / ratio;
+        }
+      }
+      if (
+        h.valueUsd !== null &&
+        h.valueUsd >= 0.01 &&
+        h.change24hPct !== null &&
+        (!topMover || Math.abs(h.change24hPct) > Math.abs(topMover.change24hPct ?? 0))
+      ) {
+        topMover = h;
+      }
+    }
+    const change24hUsd = prevTotalUsd > 0 ? currentPricedUsd - prevTotalUsd : 0;
+    const change24hPct =
+      prevTotalUsd > 0 ? ((currentPricedUsd - prevTotalUsd) / prevTotalUsd) * 100 : null;
+
+    let headline = "Your Solana pocket is ready today";
     let details = "No onchain token balances were found on Solana Mainnet for this wallet yet.";
 
     if (holdings.length > 0) {
@@ -115,16 +139,21 @@ export async function GET(
         totalUsd > 0 && biggest?.valueUsd
           ? Math.round((biggest.valueUsd / totalUsd) * 100)
           : 0;
-      if (tradesLast7d.length > 0) {
-        headline = `${tradesLast7d.length} DEX ${
-          tradesLast7d.length === 1 ? "trade" : "trades"
-        } recorded in the last 7 days`;
+
+      if (change24hPct !== null && Math.abs(change24hPct) >= 0.05) {
+        headline = `Your pocket is ${change24hUsd >= 0 ? "up" : "down"} ${Math.abs(
+          change24hPct
+        ).toFixed(2)}% in the last 24h`;
+      } else if (tradesLast24h.length > 0) {
+        headline = `${tradesLast24h.length} DEX ${
+          tradesLast24h.length === 1 ? "swap" : "swaps"
+        } executed in the last 24h`;
       } else if (stocksUsd > 0) {
-        headline = `Holding ${holdings.length} live Solana assets including tokenized stocks`;
+        headline = `Holding ${holdings.length} live Solana assets including tokenized stocks today`;
       } else {
         headline = `Holding ${holdings.length} live Solana ${
           holdings.length === 1 ? "asset" : "assets"
-        } with zero swaps this week`;
+        } with zero swaps today`;
       }
 
       const parts: string[] = [];
@@ -133,7 +162,18 @@ export async function GET(
           `${biggest.symbol} is your largest position (${biggestShare}% of your pocket).`
         );
       }
-      if (pnlAndTrades.realizedUsd !== 0 || pnlAndTrades.unrealizedUsd !== 0) {
+      if (topMover && topMover.change24hPct !== null) {
+        parts.push(
+          `Top 24h mover: ${topMover.symbol} (${topMover.change24hPct >= 0 ? "+" : ""}${topMover.change24hPct.toFixed(2)}%).`
+        );
+      }
+      if (tradesLast24h.length > 0) {
+        parts.push(
+          `${tradesLast24h.length} DEX ${
+            tradesLast24h.length === 1 ? "swap" : "swaps"
+          } totaling $${volume24hUsd.toFixed(2)} recorded over the past 24h.`
+        );
+      } else if (pnlAndTrades.realizedUsd !== 0 || pnlAndTrades.unrealizedUsd !== 0) {
         parts.push(
           `CoinGecko tracks $${Math.abs(pnlAndTrades.unrealizedUsd).toFixed(2)} ${
             pnlAndTrades.unrealizedUsd >= 0 ? "unrealized gain" : "unrealized loss"
@@ -163,11 +203,15 @@ export async function GET(
         totalTokensTracked: pnlAndTrades.totalTokensTracked,
       },
       recentTrades: pnlAndTrades.trades.slice(0, 20),
-      weeklyDigest: {
+      dailyDigest: {
         headline,
         details,
-        tradesLast7d: tradesLast7d.length,
-        volume7dUsd,
+        tradesLast24h: tradesLast24h.length,
+        volume24hUsd,
+        change24hUsd,
+        change24hPct,
+        topMoverSymbol: topMover?.symbol || null,
+        topMoverChange24hPct: topMover?.change24hPct ?? null,
         biggestHoldingSymbol: biggest?.symbol || null,
       },
     };

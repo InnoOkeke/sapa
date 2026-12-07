@@ -18,10 +18,10 @@
 
 Instead of forcing everyday freelancers to juggle five separate crypto dashboards, SAPA unifies four consumer workflows into one Warm-Beige app with zero mock or hardcoded data:
 
-1. **Pocket, Weekly Money Note & Live News (`/pocket`)**
+1. **Pocket, Daily Money Note & Live News (`/pocket`)**
    - Connects directly to your **Solana Mainnet-Beta** wallet and displays live SOL, SPL, and Token-2022 balances priced in your local fiat currency (**NGN, USD, EUR, GBP, PHP, CAD, AUD, MYR**).
    - Separates **Stocks & RWAs**, **Cash (Stablecoins)**, and **Crypto**.
-   - Generates a plain-English **Weekly Money Note** from live CoinGecko Wallet PnL and recent onchain DEX trades, alongside a live **CoinGecko Market News** feed.
+   - Generates a plain-English **Daily Money Note** from live 24h portfolio moves, top movers, CoinGecko Wallet PnL, and 24h onchain DEX trades, alongside a live **CoinGecko Market News** feed.
 
 2. **Markets, Asset Details & Charts (`/markets` & `/markets/[mint]`)**
    - **Watchlist (`★`):** Star or unstar any Solana token, tokenized stock, or commodity — persisted per wallet in **Neon Postgres** (`watchlist_items`).
@@ -53,7 +53,7 @@ All CoinGecko requests run strictly server-side (zero API keys exposed to the br
 | SAPA Shield security, holders, pools & trade flow | `GET /onchain/networks/solana/tokens/{mint}/info`, `/top_holders`, `/pools`, `/pools/{pool}/trades` |
 | Token discovery by name/symbol | `GET /onchain/search/pools?network=solana` |
 | Live Solana stocks, ETFs & tokenized commodities | `GET /coins/markets?category=tokenized-stock`, `tokenized-exchange-traded-funds-etfs`, `tokenized-commodity-exchange-traded-products-etps`, `tokenized-commodities`, `GET /coins/list?include_platform=true`, `GET /rwas/markets` |
-| Weekly Money Note PnL & recent DEX trades | `GET /onchain/wallets/{address}/pnl?networks=solana`, `GET /onchain/networks/solana/wallets/{address}/trades` |
+| Daily Money Note 24h moves, PnL & recent DEX trades | `GET /onchain/wallets/{address}/pnl?networks=solana`, `GET /onchain/networks/solana/wallets/{address}/trades` |
 
 Market data powered by [CoinGecko](https://www.coingecko.com).
 
