@@ -44,7 +44,7 @@ function InvoiceCheckoutInner({
 }) {
   const { id } = use(params);
   const { connection } = useConnection();
-  const { publicKey, connected, sendTransaction } = useWallet();
+  const { publicKey, connected, sendTransaction, signTransaction } = useWallet();
 
   const [invoice, setInvoice] = useState<InvoiceRecord | null>(null);
   const [holdings, setHoldings] = useState<WalletHolding[]>([]);
@@ -54,11 +54,27 @@ function InvoiceCheckoutInner({
   const [loadingInvoice, setLoadingInvoice] = useState(true);
   const [loadingWallet, setLoadingWallet] = useState(false);
   const [loadingQuote, setLoadingQuote] = useState(false);
+  const [preparingPay, setPreparingPay] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [preparedPayTx, setPreparedPayTx] = useState<{
+    transactionBase64: string;
+    lastValidBlockHeight?: number;
+    paidAmountToken: number;
+    createdAt: number;
+  } | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!preparedPayTx) return;
+    const timer = setTimeout(() => {
+      setPreparedPayTx(null);
+      setError("Prepared payment expired. Tap Prepare Payment again for a fresh quote.");
+    }, 45_000);
+    return () => clearTimeout(timer);
+  }, [preparedPayTx]);
 
   const fetchInvoice = useCallback(async () => {
     setLoadingInvoice(true);
@@ -209,7 +225,7 @@ function InvoiceCheckoutInner({
       balanceCheck?.sufficient
   );
 
-  const handlePay = async () => {
+  const handlePreparePay = async () => {
     if (!invoice || !publicKey || !selectedHolding || requiredTokenAmount === null) return;
     if (!hasEnoughBalance) {
       setError(
@@ -219,7 +235,8 @@ function InvoiceCheckoutInner({
       return;
     }
 
-    setPaying(true);
+    setPreparingPay(true);
+    setPreparedPayTx(null);
     setError(null);
 
     try {
@@ -291,13 +308,35 @@ function InvoiceCheckoutInner({
         throw new Error(buildJson.error || "Failed to build settlement transaction.");
       }
 
-      const signature = await signAndSendBase64Transaction({
+      setPreparedPayTx({
         transactionBase64: buildJson.transactionBase64,
+        lastValidBlockHeight: buildJson.lastValidBlockHeight,
+        paidAmountToken,
+        createdAt: Date.now(),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not prepare payment.");
+    } finally {
+      setPreparingPay(false);
+    }
+  };
+
+  const handleApprovePay = async () => {
+    if (!invoice || !publicKey || !selectedHolding || !preparedPayTx) return;
+    const txPayload = preparedPayTx;
+    setPaying(true);
+    setError(null);
+
+    try {
+      const signature = await signAndSendBase64Transaction({
+        transactionBase64: txPayload.transactionBase64,
         connection,
         sendTransaction,
-        lastValidBlockHeight: buildJson.lastValidBlockHeight,
+        signTransaction,
+        lastValidBlockHeight: txPayload.lastValidBlockHeight,
       });
 
+      setPreparedPayTx(null);
       const confirmRes = await fetch(`/api/invoices/${encodeURIComponent(invoice.id)}/confirm`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -306,7 +345,7 @@ function InvoiceCheckoutInner({
           paidByWallet: publicKey.toBase58(),
           paidTokenMint: selectedHolding.mint,
           paidTokenSymbol: selectedHolding.symbol,
-          paidTokenAmount: Number(paidAmountToken.toFixed(6)),
+          paidTokenAmount: Number(txPayload.paidAmountToken.toFixed(6)),
         }),
       });
       const confirmJson = (await confirmRes.json()) as {
@@ -318,6 +357,7 @@ function InvoiceCheckoutInner({
       }
       setInvoice(confirmJson.invoice);
     } catch (err) {
+      setPreparedPayTx(null);
       setError(err instanceof Error ? err.message : "Payment failed.");
     } finally {
       setPaying(false);
@@ -554,7 +594,10 @@ function InvoiceCheckoutInner({
                   <div className="relative">
                     <select
                       value={selectedMint}
-                      onChange={(e) => setSelectedMint(e.target.value)}
+                      onChange={(e) => {
+                        setPreparedPayTx(null);
+                        setSelectedMint(e.target.value);
+                      }}
                       className="sapa-select w-full cursor-pointer appearance-none pl-4 pr-10 py-3 text-sm font-bold"
                     >
                       {activeHoldings.map((h) => (
@@ -620,21 +663,50 @@ function InvoiceCheckoutInner({
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={handlePay}
-                  disabled={
-                    paying ||
-                    loadingQuote ||
-                    !hasEnoughBalance ||
-                    Boolean(activeQuoteData?.liquidity.isLowLiquidity)
-                  }
-                  className="sapa-btn-primary w-full py-3.5 text-sm disabled:opacity-50"
-                >
-                  {paying
-                    ? "Signing & Settling on Solana..."
-                    : `Pay & Settle ${invoice.usdcAmount.toFixed(2)} USDC`}
-                </button>
+                {preparedPayTx && (
+                  <div className="rounded-2xl border border-[#1B4332]/25 bg-[#E3F1E9] p-3 text-xs text-[#156141]">
+                    Settlement transaction ready — tap <strong>Approve in Wallet</strong> to confirm{" "}
+                    {invoice.usdcAmount.toFixed(2)} USDC.
+                  </div>
+                )}
+
+                {preparedPayTx ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleApprovePay}
+                      disabled={paying}
+                      className="sapa-btn-primary flex-1 py-3.5 text-sm disabled:opacity-50"
+                    >
+                      {paying ? "Signing & Settling on Solana..." : "Approve in Wallet"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreparedPayTx(null)}
+                      disabled={paying}
+                      className="sapa-btn-secondary px-4 py-3.5 text-xs disabled:opacity-50"
+                    >
+                      Change
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handlePreparePay}
+                    disabled={
+                      preparingPay ||
+                      paying ||
+                      loadingQuote ||
+                      !hasEnoughBalance ||
+                      Boolean(activeQuoteData?.liquidity.isLowLiquidity)
+                    }
+                    className="sapa-btn-primary w-full py-3.5 text-sm disabled:opacity-50"
+                  >
+                    {preparingPay
+                      ? "Preparing Settlement..."
+                      : `Prepare & Pay ${invoice.usdcAmount.toFixed(2)} USDC`}
+                  </button>
+                )}
               </section>
             )}
           </>

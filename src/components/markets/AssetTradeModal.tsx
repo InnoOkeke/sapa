@@ -50,7 +50,7 @@ function AssetTradeDialogInner({
   onSuccess: () => void;
 }) {
   const { connection } = useConnection();
-  const { publicKey, connected, sendTransaction } = useWallet();
+  const { publicKey, connected, sendTransaction, signTransaction } = useWallet();
   const { currency } = useCurrency();
 
   const [fetchedHoldings, setFetchedHoldings] = useState<{
@@ -123,9 +123,25 @@ function AssetTradeDialogInner({
 
   const [quote, setQuote] = useState<SwapQuotePayload | null>(null);
   const [quoting, setQuoting] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [preparedTx, setPreparedTx] = useState<{
+    transactionBase64: string;
+    lastValidBlockHeight?: number;
+    outHuman: number | null;
+    createdAt: number;
+  } | null>(null);
   const [txSig, setTxSig] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!preparedTx) return;
+    const timer = setTimeout(() => {
+      setPreparedTx(null);
+      setError("Prepared quote expired. Tap Prepare again for a fresh quote.");
+    }, 45_000);
+    return () => clearTimeout(timer);
+  }, [preparedTx]);
 
   const railDecimals = railMint === WSOL_MINT ? 9 : 6;
   const railSymbol = railMint === WSOL_MINT ? "SOL" : "USDC";
@@ -200,7 +216,7 @@ function AssetTradeDialogInner({
     holdings: activeHoldings,
   });
 
-  const handleSubmit = async () => {
+  const handlePrepare = async () => {
     if (!connected || !publicKey || !quote) return;
     if (balancesReady && !balanceCheck.sufficient) {
       setError(balanceCheck.reason || "Insufficient balance in connected wallet.");
@@ -209,7 +225,8 @@ function AssetTradeDialogInner({
     const freshAmountRaw = computeAmountRaw();
     if (!freshAmountRaw) return;
 
-    setSubmitting(true);
+    setPreparing(true);
+    setPreparedTx(null);
     setError(null);
     setTxSig(null);
     try {
@@ -252,12 +269,38 @@ function AssetTradeDialogInner({
         throw new Error(buildJson.error || "Could not build transaction.");
       }
 
-      const sig = await signAndSendBase64Transaction({
+      const freshOutDecimals = side === "buy" ? assetDecimals : railDecimals;
+      const freshOutHuman =
+        Number(freshQuoteJson.quote.outAmount) / 10 ** freshOutDecimals;
+
+      setPreparedTx({
         transactionBase64: buildJson.transactionBase64,
+        lastValidBlockHeight: buildJson.lastValidBlockHeight,
+        outHuman: Number.isFinite(freshOutHuman) ? freshOutHuman : null,
+        createdAt: Date.now(),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not prepare transaction.");
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  const handleApproveInWallet = async () => {
+    if (!connected || !publicKey || !preparedTx) return;
+    const txPayload = preparedTx;
+    setSubmitting(true);
+    setError(null);
+    setTxSig(null);
+    try {
+      const sig = await signAndSendBase64Transaction({
+        transactionBase64: txPayload.transactionBase64,
         connection,
         sendTransaction,
-        lastValidBlockHeight: buildJson.lastValidBlockHeight,
+        signTransaction,
+        lastValidBlockHeight: txPayload.lastValidBlockHeight,
       });
+      setPreparedTx(null);
       setTxSig(sig);
       if (holdings === undefined && walletAddr) {
         fetch(`/api/wallet/${encodeURIComponent(walletAddr)}`, { cache: "no-store" })
@@ -269,6 +312,7 @@ function AssetTradeDialogInner({
       }
       onSuccess();
     } catch (err) {
+      setPreparedTx(null);
       setError(err instanceof Error ? err.message : "Transaction failed.");
     } finally {
       setSubmitting(false);
@@ -278,6 +322,7 @@ function AssetTradeDialogInner({
   const switchSide = (nextSide: "buy" | "sell") => {
     if (nextSide === "sell" && !canSell) return;
     setSide(nextSide);
+    setPreparedTx(null);
     setQuote(null);
     setError(null);
     setTxSig(null);
@@ -397,6 +442,7 @@ function AssetTradeDialogInner({
                       type="button"
                       onClick={() => {
                         if (balanceCheck.maxSpendableUi > 0) {
+                          setPreparedTx(null);
                           setAmount(String(balanceCheck.maxSpendableUi));
                         }
                       }}
@@ -422,6 +468,7 @@ function AssetTradeDialogInner({
                         key={mint}
                         type="button"
                         onClick={() => {
+                          setPreparedTx(null);
                           setRailMint(mint);
                           setAmount(mint === WSOL_MINT ? "0.25" : "25");
                         }}
@@ -457,6 +504,7 @@ function AssetTradeDialogInner({
                 min="0"
                 value={amount}
                 onChange={(e) => {
+                  setPreparedTx(null);
                   setSellMaxRaw(null);
                   setAmount(e.target.value);
                 }}
@@ -481,7 +529,10 @@ function AssetTradeDialogInner({
                     <button
                       key={preset}
                       type="button"
-                      onClick={() => setAmount(preset)}
+                      onClick={() => {
+                        setPreparedTx(null);
+                        setAmount(preset);
+                      }}
                       className={cn(
                         "font-mono-num cursor-pointer rounded-full border py-1.5 text-[11px] font-bold transition",
                         amount === preset
@@ -508,6 +559,7 @@ function AssetTradeDialogInner({
                       key={label}
                       type="button"
                       onClick={() => {
+                        setPreparedTx(null);
                         if (isMax) {
                           setSellMaxRaw(effectiveHeld.rawAmount);
                           setAmount(String(effectiveHeld.uiAmount));
@@ -541,7 +593,10 @@ function AssetTradeDialogInner({
                     <button
                       key={mint}
                       type="button"
-                      onClick={() => setRailMint(mint)}
+                      onClick={() => {
+                        setPreparedTx(null);
+                        setRailMint(mint);
+                      }}
                       className={cn(
                         "cursor-pointer rounded-full px-2.5 py-0.5 transition",
                         railMint === mint
@@ -616,38 +671,73 @@ function AssetTradeDialogInner({
             </a>
           )}
 
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={
-              !connected ||
-              loadingBalances ||
-              !balancesReady ||
-              !balanceCheck.sufficient ||
-              submitting ||
-              quoting ||
-              !quote
-            }
-            className={cn(
-              "w-full px-5 py-3 text-sm disabled:opacity-50",
-              side === "sell"
-                ? "inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-full bg-[#C84B31] font-semibold text-[#FBF9F4] transition hover:bg-[#AE3F28]"
-                : "sapa-btn-primary"
-            )}
-          >
-            <ArrowDownUp className="h-4 w-4" />
-            {!connected
-              ? "Connect Wallet to Swap"
-              : loadingBalances || !balancesReady
-              ? "Checking Balance..."
-              : !balanceCheck.sufficient && numAmount > 0
-              ? "Insufficient Balance"
-              : submitting
-              ? "Confirming on Solana..."
-              : side === "buy"
-              ? `Buy ${asset.symbol}`
-              : `Sell ${asset.symbol} for ${railSymbol}`}
-          </button>
+          {preparedTx && (
+            <div className="rounded-2xl border border-[#1B4332]/25 bg-[#E3F1E9] px-3.5 py-2.5 text-xs text-[#156141]">
+              Transaction ready — tap <strong>Approve in Wallet</strong> to open your wallet
+              confirmation.
+            </div>
+          )}
+
+          {preparedTx ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleApproveInWallet}
+                disabled={submitting}
+                className={cn(
+                  "flex-1 px-5 py-3 text-sm disabled:opacity-50",
+                  side === "sell"
+                    ? "inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-full bg-[#C84B31] font-semibold text-[#FBF9F4] transition hover:bg-[#AE3F28]"
+                    : "sapa-btn-primary"
+                )}
+              >
+                <ArrowDownUp className="h-4 w-4" />
+                {submitting ? "Confirming on Solana..." : "Approve in Wallet"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreparedTx(null)}
+                disabled={submitting}
+                className="sapa-btn-secondary min-h-[44px] px-4 py-3 text-xs disabled:opacity-50"
+              >
+                Edit
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handlePrepare}
+              disabled={
+                !connected ||
+                loadingBalances ||
+                !balancesReady ||
+                !balanceCheck.sufficient ||
+                preparing ||
+                submitting ||
+                quoting ||
+                !quote
+              }
+              className={cn(
+                "w-full px-5 py-3 text-sm disabled:opacity-50",
+                side === "sell"
+                  ? "inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-full bg-[#C84B31] font-semibold text-[#FBF9F4] transition hover:bg-[#AE3F28]"
+                  : "sapa-btn-primary"
+              )}
+            >
+              <ArrowDownUp className="h-4 w-4" />
+              {!connected
+                ? "Connect Wallet to Swap"
+                : loadingBalances || !balancesReady
+                ? "Checking Balance..."
+                : !balanceCheck.sufficient && numAmount > 0
+                ? "Insufficient Balance"
+                : preparing
+                ? "Preparing Transaction..."
+                : side === "buy"
+                ? `Prepare Buy ${asset.symbol}`
+                : `Prepare Sell ${asset.symbol} for ${railSymbol}`}
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -13,6 +13,7 @@ import {
   LogOut,
   Wallet,
 } from "lucide-react";
+import { markExplicitWalletDisconnect } from "@/components/providers/SolanaWalletProvider";
 import { cn, shortenAddress } from "@/lib/utils";
 
 const subscribe = () => () => {};
@@ -195,6 +196,7 @@ export function WalletConnectButton() {
             role="menuitem"
             onClick={() => {
               setMenuOpen(false);
+              markExplicitWalletDisconnect();
               void disconnect();
             }}
             className="flex w-full cursor-pointer items-center gap-2.5 rounded-2xl px-3 py-2.5 text-xs font-semibold text-[#A62626] transition hover:bg-[#F7E2E0]"

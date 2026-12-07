@@ -34,7 +34,7 @@ export function ShieldGatedSapaSwap({
   onSwapSuccess?: () => void;
 }) {
   const { connection } = useConnection();
-  const { publicKey, connected, sendTransaction } = useWallet();
+  const { publicKey, connected, sendTransaction, signTransaction } = useWallet();
 
   const [fetchedHoldings, setFetchedHoldings] = useState<{
     wallet: string;
@@ -90,9 +90,24 @@ export function ShieldGatedSapaSwap({
   const [amount, setAmount] = useState("10");
   const [quote, setQuote] = useState<SwapQuotePayload | null>(null);
   const [quoting, setQuoting] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [swapping, setSwapping] = useState(false);
+  const [preparedTx, setPreparedTx] = useState<{
+    transactionBase64: string;
+    lastValidBlockHeight?: number;
+    createdAt: number;
+  } | null>(null);
   const [swapSig, setSwapSig] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!preparedTx) return;
+    const timer = setTimeout(() => {
+      setPreparedTx(null);
+      setError("Prepared quote expired. Tap Prepare Swap again for a fresh quote.");
+    }, 45_000);
+    return () => clearTimeout(timer);
+  }, [preparedTx]);
 
   const isUnlocked =
     audit.verdict === "SAFE" ||
@@ -163,7 +178,7 @@ export function ShieldGatedSapaSwap({
     return () => clearTimeout(timer);
   }, [fetchQuote, isUnlocked]);
 
-  const handleSwap = async () => {
+  const handlePrepare = async () => {
     if (!connected || !publicKey || !quote || !isUnlocked) return;
     if (balancesReady && !balanceCheck.sufficient) {
       setError(balanceCheck.reason || "Insufficient balance in connected wallet.");
@@ -174,7 +189,8 @@ export function ShieldGatedSapaSwap({
     const freshAmountRaw = String(Math.floor(val * 10 ** payDecimals));
     if (freshAmountRaw === "0") return;
 
-    setSwapping(true);
+    setPreparing(true);
+    setPreparedTx(null);
     setError(null);
     setSwapSig(null);
     try {
@@ -215,12 +231,33 @@ export function ShieldGatedSapaSwap({
         throw new Error(buildJson.error || "Could not build SAPA Swap transaction.");
       }
 
-      const sig = await signAndSendBase64Transaction({
+      setPreparedTx({
         transactionBase64: buildJson.transactionBase64,
+        lastValidBlockHeight: buildJson.lastValidBlockHeight,
+        createdAt: Date.now(),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not prepare swap.");
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  const handleApproveInWallet = async () => {
+    if (!connected || !publicKey || !preparedTx || !isUnlocked) return;
+    const txPayload = preparedTx;
+    setSwapping(true);
+    setError(null);
+    setSwapSig(null);
+    try {
+      const sig = await signAndSendBase64Transaction({
+        transactionBase64: txPayload.transactionBase64,
         connection,
         sendTransaction,
-        lastValidBlockHeight: buildJson.lastValidBlockHeight,
+        signTransaction,
+        lastValidBlockHeight: txPayload.lastValidBlockHeight,
       });
+      setPreparedTx(null);
       setSwapSig(sig);
       if (holdings === undefined && walletAddr) {
         fetch(`/api/wallet/${encodeURIComponent(walletAddr)}`, { cache: "no-store" })
@@ -232,6 +269,7 @@ export function ShieldGatedSapaSwap({
       }
       onSwapSuccess?.();
     } catch (err) {
+      setPreparedTx(null);
       setError(err instanceof Error ? err.message : "Swap failed.");
     } finally {
       setSwapping(false);
@@ -347,6 +385,7 @@ export function ShieldGatedSapaSwap({
                     type="button"
                     onClick={() => {
                       if (balanceCheck.maxSpendableUi > 0) {
+                        setPreparedTx(null);
                         setAmount(String(balanceCheck.maxSpendableUi));
                       }
                     }}
@@ -372,6 +411,7 @@ export function ShieldGatedSapaSwap({
                       key={mint}
                       type="button"
                       onClick={() => {
+                        setPreparedTx(null);
                         setPayMint(mint);
                         setAmount(mint === WSOL_MINT ? "0.25" : "25");
                       }}
@@ -395,7 +435,10 @@ export function ShieldGatedSapaSwap({
                 step="any"
                 min="0"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  setPreparedTx(null);
+                  setAmount(e.target.value);
+                }}
                 className="sapa-input font-mono-num w-full bg-[#FBF9F4] px-3.5 py-2 text-base font-extrabold"
               />
               <span className="font-mono-num shrink-0 text-xs font-bold text-[#181613]">
@@ -408,7 +451,10 @@ export function ShieldGatedSapaSwap({
                 <button
                   key={preset}
                   type="button"
-                  onClick={() => setAmount(preset)}
+                  onClick={() => {
+                    setPreparedTx(null);
+                    setAmount(preset);
+                  }}
                   className={cn(
                     "font-mono-num cursor-pointer rounded-full border py-1.5 text-[11px] font-bold transition",
                     amount === preset
@@ -480,30 +526,59 @@ export function ShieldGatedSapaSwap({
             </a>
           )}
 
-          <button
-            type="button"
-            onClick={handleSwap}
-            disabled={
-              !connected ||
-              loadingBalances ||
-              !balancesReady ||
-              !balanceCheck.sufficient ||
-              swapping ||
-              quoting ||
-              !quote
-            }
-            className="sapa-btn-primary w-full px-5 py-3 text-sm disabled:opacity-50"
-          >
-            {!connected
-              ? "Connect Wallet to Swap"
-              : loadingBalances || !balancesReady
-              ? "Checking Balance..."
-              : !balanceCheck.sufficient && numAmount > 0
-              ? "Insufficient Balance"
-              : swapping
-              ? "Confirming on Solana..."
-              : `SAPA Swap ${amount} ${paySymbol} → ${audit.symbol}`}
-          </button>
+          {preparedTx && (
+            <div className="rounded-2xl border border-[#1B4332]/25 bg-[#E3F1E9] px-3.5 py-2.5 text-xs text-[#156141]">
+              Transaction ready — tap <strong>Approve in Wallet</strong> to open your wallet
+              confirmation.
+            </div>
+          )}
+
+          {preparedTx ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleApproveInWallet}
+                disabled={swapping}
+                className="sapa-btn-primary flex-1 px-5 py-3 text-sm disabled:opacity-50"
+              >
+                {swapping ? "Confirming on Solana..." : "Approve in Wallet"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreparedTx(null)}
+                disabled={swapping}
+                className="sapa-btn-secondary min-h-[44px] px-4 py-3 text-xs disabled:opacity-50"
+              >
+                Edit
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handlePrepare}
+              disabled={
+                !connected ||
+                loadingBalances ||
+                !balancesReady ||
+                !balanceCheck.sufficient ||
+                preparing ||
+                swapping ||
+                quoting ||
+                !quote
+              }
+              className="sapa-btn-primary w-full px-5 py-3 text-sm disabled:opacity-50"
+            >
+              {!connected
+                ? "Connect Wallet to Swap"
+                : loadingBalances || !balancesReady
+                ? "Checking Balance..."
+                : !balanceCheck.sufficient && numAmount > 0
+                ? "Insufficient Balance"
+                : preparing
+                ? "Preparing Swap..."
+                : `Prepare Swap ${amount} ${paySymbol} → ${audit.symbol}`}
+            </button>
+          )}
         </div>
       )}
     </div>

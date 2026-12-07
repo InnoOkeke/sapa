@@ -61,7 +61,7 @@ function resolveSafeActionPath(rawAction: string): { path: string; rawUrl: strin
 function BlinkViewerInner() {
   const searchParams = useSearchParams();
   const { connection } = useConnection();
-  const { publicKey, connected, sendTransaction } = useWallet();
+  const { publicKey, connected, sendTransaction, signTransaction } = useWallet();
 
   const rawActionParam = searchParams.get("action") || "";
   const resolved = useMemo(() => {
@@ -154,6 +154,7 @@ function BlinkViewerInner() {
         transactionBase64: postJson.transaction,
         connection,
         sendTransaction,
+        signTransaction,
       });
 
       const payMatch = resolved.path.match(/^\/api\/actions\/pay\/([^/?#]+)/);
