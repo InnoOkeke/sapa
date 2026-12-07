@@ -24,6 +24,7 @@ import {
   Sparkles,
   Star,
   Wallet,
+  X,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { AssetPriceChart } from "@/components/markets/AssetPriceChart";
@@ -57,6 +58,7 @@ function ChangeBadge({
 }) {
   if (pct === null || pct === undefined || !Number.isFinite(pct)) return null;
   const positive = pct >= 0;
+
   return (
     <span
       className={cn(
@@ -70,8 +72,10 @@ function ChangeBadge({
   );
 }
 
+type DetailTab = "overview" | "shield" | "analysis" | "news";
+
 /**
- * Rich Asset Details screen for any Solana Token, US Stock/ETF, or Commodity.
+ * Rich, tabbed Asset Details screen for any Solana Token, US Stock/ETF, or Commodity.
  */
 export function AssetDetailClient({ mint }: { mint: string }) {
   const searchParams = useSearchParams();
@@ -107,6 +111,8 @@ export function AssetDetailClient({ mint }: { mint: string }) {
   const [copiedShare, setCopiedShare] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
+  const [mobileSwapOpen, setMobileSwapOpen] = useState(false);
 
   const [tradeModalSide, setTradeModalSide] = useState<"buy" | "sell" | null>(null);
 
@@ -289,20 +295,37 @@ export function AssetDetailClient({ mint }: { mint: string }) {
         ? "Tokenized ETF"
         : "US Stock"
       : detail?.kind === "commodity"
-      ? "Commodity"
-      : "Solana Token";
+        ? "Commodity"
+        : "Solana Token";
 
   const tradeTarget: TradeAssetTarget | null = detail
     ? {
-        mint: detail.mint,
-        symbol: detail.symbol,
-        name: detail.name,
-        imageUrl: detail.imageUrl,
-        decimals: detail.decimals,
-        priceUsd: detail.priceUsd,
-        kindLabel: detail.issuer || kindLabel,
-      }
+      mint: detail.mint,
+      symbol: detail.symbol,
+      name: detail.name,
+      imageUrl: detail.imageUrl,
+      decimals: detail.decimals,
+      priceUsd: detail.priceUsd,
+      kindLabel: detail.issuer || kindLabel,
+    }
     : null;
+
+  const effectiveTab: DetailTab =
+    detail && detail.kind !== "token" && activeTab === "shield" ? "overview" : activeTab;
+
+  const tabs: Array<{ key: DetailTab; label: string }> =
+    detail?.kind === "token"
+      ? [
+          { key: "overview", label: "Overview" },
+          { key: "shield", label: "Shield" },
+          { key: "analysis", label: "Analysis" },
+          { key: "news", label: "News" },
+        ]
+      : [
+          { key: "overview", label: "Overview" },
+          { key: "analysis", label: "Analysis" },
+          { key: "news", label: "News" },
+        ];
 
   return (
     <AppShell>
@@ -314,8 +337,8 @@ export function AssetDetailClient({ mint }: { mint: string }) {
               detail?.kind === "stock"
                 ? "/markets?tab=stocks"
                 : detail?.kind === "commodity"
-                ? "/markets?tab=commodities"
-                : "/markets"
+                  ? "/markets?tab=commodities"
+                  : "/markets"
             }
             className="sapa-btn-secondary min-h-[38px] px-4 py-1.5 text-xs"
           >
@@ -370,8 +393,8 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                   const shareUrl =
                     detail.kind === "token"
                       ? `https://dial.to/?action=solana-action:${encodeURIComponent(
-                          `${origin}/api/actions/check/${detail.mint}`
-                        )}`
+                        `${origin}/api/actions/check/${detail.mint}`
+                      )}`
                       : window.location.href;
                   await navigator.clipboard.writeText(shareUrl);
                   setCopiedShare(true);
@@ -460,15 +483,15 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                       <span className="font-mono-num text-[11px] text-[#655F56]">
                         {hoverPoint
                           ? new Date(hoverPoint.timestamp).toLocaleString(undefined, {
-                              month: "short",
-                              day: "numeric",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
                           : detail.priceChangePct.h24 !== null &&
                             activeDeltaPct !== detail.priceChangePct.h24
-                          ? `24h: ${detail.priceChangePct.h24 >= 0 ? "+" : ""}${detail.priceChangePct.h24.toFixed(2)}%`
-                          : ""}
+                            ? `24h: ${detail.priceChangePct.h24 >= 0 ? "+" : ""}${detail.priceChangePct.h24.toFixed(2)}%`
+                            : ""}
                       </span>
                     </div>
                   </div>
@@ -535,178 +558,264 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                     </section>
                   )}
 
-                  {/* Key Market Stats Grid */}
-                  <section className="sapa-card p-5 sm:p-6">
-                    <h2 className="font-display text-base font-bold text-[#181613]">
-                      Market Stats
-                    </h2>
-                    <div className="mt-3.5 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                      <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
-                        <p className="text-[11px] font-semibold text-[#655F56]">Market Cap</p>
-                        <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
-                          {detail.marketCapUsd !== null
-                            ? formatCompactUsd(detail.marketCapUsd)
-                            : "—"}
-                        </p>
-                      </div>
-                      <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
-                        <p className="text-[11px] font-semibold text-[#655F56]">FDV</p>
-                        <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
-                          {detail.fdvUsd !== null ? formatCompactUsd(detail.fdvUsd) : "—"}
-                        </p>
-                      </div>
-                      <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
-                        <p className="text-[11px] font-semibold text-[#655F56]">24h Volume</p>
-                        <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
-                          {detail.volume24hUsd !== null
-                            ? formatCompactUsd(detail.volume24hUsd)
-                            : "—"}
-                        </p>
-                      </div>
-                      <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
-                        <p className="text-[11px] font-semibold text-[#655F56]">
-                          Solana Liquidity
-                        </p>
-                        <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
-                          {detail.liquidityUsd !== null
-                            ? formatCompactUsd(detail.liquidityUsd)
-                            : "—"}
-                        </p>
-                      </div>
-                      <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
-                        <p className="text-[11px] font-semibold text-[#655F56]">Holders / Top 10</p>
-                        <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
-                          {detail.holdersCount !== null
-                            ? detail.holdersCount.toLocaleString("en-US")
-                            : "—"}
-                          {detail.top10HolderPct !== null && (
-                            <span className="ml-1.5 text-xs font-semibold text-[#655F56]">
-                              ({detail.top10HolderPct.toFixed(1)}%)
-                            </span>
+                  {/* Compact Horizontal Detail Tabs */}
+                  <div className="flex items-center gap-6 overflow-x-auto border-b border-[#E5DEC9] no-scrollbar">
+                    {tabs.map((t) => {
+                      const active = effectiveTab === t.key;
+                      return (
+                        <button
+                          key={t.key}
+                          type="button"
+                          onClick={() => setActiveTab(t.key)}
+                          className={cn(
+                            "relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 pb-3 text-sm font-bold transition",
+                            active ? "text-[#181613]" : "text-[#655F56] hover:text-[#181613]"
                           )}
-                        </p>
-                      </div>
-                      <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
-                        <p className="text-[11px] font-semibold text-[#655F56]">Pool Age</p>
-                        <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
-                          {formatCompactAge(detail.poolCreatedAt)}
-                        </p>
-                      </div>
-                    </div>
-
-                    {detail.athUsd !== null && (
-                      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5DEC9] bg-[#FBF9F4] px-4 py-2.5 text-xs">
-                        <span className="font-semibold text-[#655F56]">All-Time High</span>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono-num font-bold text-[#181613]">
-                            {toPrice(detail.athUsd)}
-                          </span>
-                          {detail.athChangePct !== null && (
-                            <span className="font-mono-num text-[11px] font-semibold text-[#655F56]">
-                              ({detail.athChangePct.toFixed(1)}%)
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </section>
-
-                  {/* SAPA Live Analysis */}
-                  <section className="sapa-card space-y-4 p-5 sm:p-6">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1B4332]">
-                        <Sparkles className="h-4 w-4" />
-                        SAPA Live Analysis
-                      </span>
-                      {detail.gtScore !== null && (
-                        <span className="font-mono-num rounded-full bg-[#EAE2D3] px-2.5 py-0.5 text-[11px] font-bold text-[#181613]">
-                          CoinGecko Score {Math.round(detail.gtScore)}/100
-                        </span>
-                      )}
-                    </div>
-
-                    <h2 className="font-display text-lg font-extrabold text-[#181613]">
-                      {detail.analysisHeadline}
-                    </h2>
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {detail.analysisSignals.map((sig) => (
-                        <div
-                          key={sig.label}
-                          className="rounded-2xl border border-[#E5DEC9] bg-[#F4EFE6]/70 p-3.5"
                         >
-                          <div className="flex items-center gap-2">
-                            {sig.status === "good" && (
-                              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#156141]" />
-                            )}
-                            {sig.status === "warn" && (
-                              <AlertTriangle className="h-4 w-4 shrink-0 text-[#9A5B13]" />
-                            )}
-                            {sig.status === "bad" && (
-                              <ShieldAlert className="h-4 w-4 shrink-0 text-[#A62626]" />
-                            )}
-                            {sig.status === "neutral" && (
-                              <Activity className="h-4 w-4 shrink-0 text-[#1B4332]" />
-                            )}
-                            <p className="text-xs font-bold text-[#181613]">{sig.label}</p>
+                          <span>{t.label}</span>
+                          {t.key === "shield" && detail.shield && (
+                            <span
+                              className={cn(
+                                "rounded-full px-2 py-0.5 text-[10px] font-extrabold",
+                                detail.shield.verdict === "SAFE" &&
+                                  "bg-[#E3F1E9] text-[#156141]",
+                                detail.shield.verdict === "CAUTION" &&
+                                  "bg-[#F8ECD6] text-[#9A5B13]",
+                                detail.shield.verdict === "AVOID" &&
+                                  "bg-[#F7E2E0] text-[#A62626]"
+                              )}
+                            >
+                              {detail.shield.verdict}
+                            </span>
+                          )}
+                          {t.key === "news" && detail.assetNews.length > 0 && (
+                            <span className="font-mono-num rounded-full bg-[#EAE2D3] px-1.5 py-0.5 text-[10px] font-bold text-[#181613]">
+                              {detail.assetNews.length}
+                            </span>
+                          )}
+                          {active && (
+                            <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[#1B4332]" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* TAB 1: OVERVIEW (Market Stats + Peg Check + About & Links) */}
+                  {effectiveTab === "overview" && (
+                    <div className="space-y-5">
+                      <section className="sapa-card p-5 sm:p-6">
+                        <h2 className="font-display text-base font-bold text-[#181613]">
+                          Market Stats
+                        </h2>
+                        <div className="mt-3.5 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                          <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
+                            <p className="text-[11px] font-semibold text-[#655F56]">Market Cap</p>
+                            <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
+                              {detail.marketCapUsd !== null
+                                ? formatCompactUsd(detail.marketCapUsd)
+                                : "—"}
+                            </p>
                           </div>
-                          <p className="mt-1.5 text-xs leading-relaxed text-[#655F56]">
-                            {sig.detail}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* CoinGecko 5-Pillar GT Score Breakdown (when present) */}
-                    {detail.gtScoreDetails && (
-                      <div className="rounded-2xl border border-[#E5DEC9] bg-[#FBF9F4] p-4">
-                        <p className="text-xs font-bold text-[#181613]">
-                          CoinGecko Onchain Quality Breakdown
-                        </p>
-                        <div className="mt-3 grid gap-2.5 sm:grid-cols-5">
-                          {(
-                            [
-                              ["Pool", detail.gtScoreDetails.pool],
-                              ["Txns", detail.gtScoreDetails.transaction],
-                              ["Age", detail.gtScoreDetails.creation],
-                              ["Info", detail.gtScoreDetails.info],
-                              ["Holders", detail.gtScoreDetails.holders],
-                            ] as const
-                          ).map(([pillar, val]) => (
-                            <div key={pillar} className="space-y-1">
-                              <div className="flex items-center justify-between text-[11px]">
-                                <span className="font-semibold text-[#655F56]">{pillar}</span>
-                                <span className="font-mono-num font-bold text-[#181613]">
-                                  {val !== null ? Math.round(val) : "—"}
+                          <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
+                            <p className="text-[11px] font-semibold text-[#655F56]">FDV</p>
+                            <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
+                              {detail.fdvUsd !== null ? formatCompactUsd(detail.fdvUsd) : "—"}
+                            </p>
+                          </div>
+                          <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
+                            <p className="text-[11px] font-semibold text-[#655F56]">24h Volume</p>
+                            <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
+                              {detail.volume24hUsd !== null
+                                ? formatCompactUsd(detail.volume24hUsd)
+                                : "—"}
+                            </p>
+                          </div>
+                          <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
+                            <p className="text-[11px] font-semibold text-[#655F56]">
+                              Solana Liquidity
+                            </p>
+                            <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
+                              {detail.liquidityUsd !== null
+                                ? formatCompactUsd(detail.liquidityUsd)
+                                : "—"}
+                            </p>
+                          </div>
+                          <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
+                            <p className="text-[11px] font-semibold text-[#655F56]">
+                              Holders / Top 10
+                            </p>
+                            <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
+                              {detail.holdersCount !== null
+                                ? detail.holdersCount.toLocaleString("en-US")
+                                : "—"}
+                              {detail.top10HolderPct !== null && (
+                                <span className="ml-1.5 text-xs font-semibold text-[#655F56]">
+                                  ({detail.top10HolderPct.toFixed(1)}%)
                                 </span>
-                              </div>
-                              <div className="h-1.5 overflow-hidden rounded-full bg-[#EAE2D3]">
-                                <div
-                                  className="h-full rounded-full bg-[#1B4332]"
-                                  style={{
-                                    width: `${val !== null ? Math.min(100, Math.max(4, val)) : 0}%`,
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          ))}
+                              )}
+                            </p>
+                          </div>
+                          <div className="rounded-2xl bg-[#F4EFE6] p-3.5">
+                            <p className="text-[11px] font-semibold text-[#655F56]">Pool Age</p>
+                            <p className="font-mono-num mt-1 text-sm font-extrabold text-[#181613]">
+                              {formatCompactAge(detail.poolCreatedAt)}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </section>
 
-                  {/* SAPA Shield Breakdown (Tokens Only) */}
-                  {detail.kind === "token" && detail.shield && (
+                        {detail.athUsd !== null && (
+                          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5DEC9] bg-[#FBF9F4] px-4 py-2.5 text-xs">
+                            <span className="font-semibold text-[#655F56]">All-Time High</span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono-num font-bold text-[#181613]">
+                                {toPrice(detail.athUsd)}
+                              </span>
+                              {detail.athChangePct !== null && (
+                                <span className="font-mono-num text-[11px] font-semibold text-[#655F56]">
+                                  ({detail.athChangePct.toFixed(1)}%)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </section>
+
+                      {detail.referencePriceUsd !== null && (
+                        <section className="sapa-card-soft space-y-2.5 p-5 lg:hidden">
+                          <p className="text-xs font-bold uppercase tracking-wide text-[#655F56]">
+                            Real-World Peg Check
+                          </p>
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-[#655F56]">Solana DEX Price</span>
+                            <span className="font-mono-num font-bold text-[#181613]">
+                              {toPrice(detail.priceUsd)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-[#655F56]">
+                              {detail.referenceSymbol || "Reference"} Asset
+                            </span>
+                            <span className="font-mono-num font-bold text-[#181613]">
+                              {toPrice(detail.referencePriceUsd)}
+                            </span>
+                          </div>
+                          {detail.spreadPct !== null && (
+                            <div className="flex items-center justify-between border-t border-[#E5DEC9] pt-2 text-xs">
+                              <span className="text-[#655F56]">Live Spread</span>
+                              <ChangeBadge pct={detail.spreadPct} />
+                            </div>
+                          )}
+                        </section>
+                      )}
+
+                      <section className="sapa-card space-y-4 p-5 sm:p-6">
+                        <div className="flex items-center gap-2">
+                          <Info className="h-4 w-4 text-[#1B4332]" />
+                          <h2 className="font-display text-base font-bold text-[#181613]">
+                            About {detail.name}
+                          </h2>
+                        </div>
+
+                        {detail.description ? (
+                          <div>
+                            <p
+                              className={cn(
+                                "text-sm leading-relaxed text-[#655F56]",
+                                !descExpanded && "line-clamp-4"
+                              )}
+                            >
+                              {detail.description}
+                            </p>
+                            {detail.description.length > 260 && (
+                              <button
+                                type="button"
+                                onClick={() => setDescExpanded((v) => !v)}
+                                className="mt-1.5 cursor-pointer text-xs font-bold text-[#1B4332] hover:underline"
+                              >
+                                {descExpanded ? "Show less" : "Read full overview"}
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-[#655F56]">
+                            Solana Mainnet mint verified via CoinGecko onchain telemetry.
+                          </p>
+                        )}
+
+                        {detail.categories.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {detail.categories.map((cat) => (
+                              <span
+                                key={cat}
+                                className="rounded-full bg-[#EAE2D3]/70 px-2.5 py-0.5 text-[11px] font-semibold text-[#655F56]"
+                              >
+                                {cat}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap gap-2 border-t border-[#E5DEC9] pt-3">
+                          {detail.links.website && (
+                            <a
+                              href={detail.links.website}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="sapa-btn-secondary min-h-[34px] px-3 py-1 text-xs"
+                            >
+                              <Globe className="h-3.5 w-3.5" />
+                              Website
+                            </a>
+                          )}
+                          {detail.links.twitter && (
+                            <a
+                              href={detail.links.twitter}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="sapa-btn-secondary min-h-[34px] px-3 py-1 text-xs"
+                            >
+                              X / Twitter
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                          <a
+                            href={detail.links.solscan}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="sapa-btn-secondary min-h-[34px] px-3 py-1 text-xs"
+                          >
+                            Solscan
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                          {detail.links.coingecko && (
+                            <a
+                              href={detail.links.coingecko}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="sapa-btn-secondary min-h-[34px] px-3 py-1 text-xs"
+                            >
+                              CoinGecko
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                        </div>
+                      </section>
+                    </div>
+                  )}
+
+                  {/* TAB 2: SHIELD (Tokens Only) */}
+                  {effectiveTab === "shield" && detail.kind === "token" && detail.shield && (
                     <section className="space-y-4">
                       <div
                         className={cn(
                           "sapa-card p-5 sm:p-6",
                           detail.shield.verdict === "SAFE" &&
-                            "border-[#156141]/35 bg-[#E3F1E9]/60",
+                          "border-[#156141]/35 bg-[#E3F1E9]/60",
                           detail.shield.verdict === "CAUTION" &&
-                            "border-[#9A5B13]/35 bg-[#F8ECD6]/60",
+                          "border-[#9A5B13]/35 bg-[#F8ECD6]/60",
                           detail.shield.verdict === "AVOID" &&
-                            "border-[#A62626]/35 bg-[#F7E2E0]/60"
+                          "border-[#A62626]/35 bg-[#F7E2E0]/60"
                         )}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -720,11 +829,11 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                             className={cn(
                               "rounded-full px-3 py-1 text-xs font-extrabold",
                               detail.shield.verdict === "SAFE" &&
-                                "bg-[#156141] text-[#FBF9F4]",
+                              "bg-[#156141] text-[#FBF9F4]",
                               detail.shield.verdict === "CAUTION" &&
-                                "bg-[#9A5B13] text-[#FBF9F4]",
+                              "bg-[#9A5B13] text-[#FBF9F4]",
                               detail.shield.verdict === "AVOID" &&
-                                "bg-[#A62626] text-[#FBF9F4]"
+                              "bg-[#A62626] text-[#FBF9F4]"
                             )}
                           >
                             {detail.shield.verdict}
@@ -795,157 +904,160 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                     </section>
                   )}
 
-                  {/* About & Official Links */}
-                  <section className="sapa-card space-y-4 p-5 sm:p-6">
-                    <div className="flex items-center gap-2">
-                      <Info className="h-4 w-4 text-[#1B4332]" />
-                      <h2 className="font-display text-base font-bold text-[#181613]">
-                        About {detail.name}
-                      </h2>
-                    </div>
-
-                    {detail.description ? (
-                      <div>
-                        <p
-                          className={cn(
-                            "text-sm leading-relaxed text-[#655F56]",
-                            !descExpanded && "line-clamp-4"
-                          )}
-                        >
-                          {detail.description}
-                        </p>
-                        {detail.description.length > 260 && (
-                          <button
-                            type="button"
-                            onClick={() => setDescExpanded((v) => !v)}
-                            className="mt-1.5 cursor-pointer text-xs font-bold text-[#1B4332] hover:underline"
-                          >
-                            {descExpanded ? "Show less" : "Read full overview"}
-                          </button>
+                  {/* TAB 3: ANALYSIS */}
+                  {effectiveTab === "analysis" && (
+                    <section className="sapa-card space-y-4 p-5 sm:p-6">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1B4332]">
+                          <Sparkles className="h-4 w-4" />
+                          SAPA Live Analysis
+                        </span>
+                        {detail.gtScore !== null && (
+                          <span className="font-mono-num rounded-full bg-[#EAE2D3] px-2.5 py-0.5 text-[11px] font-bold text-[#181613]">
+                            CoinGecko Score {Math.round(detail.gtScore)}/100
+                          </span>
                         )}
                       </div>
-                    ) : (
-                      <p className="text-xs text-[#655F56]">
-                        Solana Mainnet mint verified via CoinGecko onchain telemetry.
-                      </p>
-                    )}
 
-                    {detail.categories.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {detail.categories.map((cat) => (
-                          <span
-                            key={cat}
-                            className="rounded-full bg-[#EAE2D3]/70 px-2.5 py-0.5 text-[11px] font-semibold text-[#655F56]"
+                      <h2 className="font-display text-lg font-extrabold text-[#181613]">
+                        {detail.analysisHeadline}
+                      </h2>
+
+                      {(detail.priceChangePct.h24 !== null ||
+                        detail.priceChangePct.d7 !== null ||
+                        detail.priceChangePct.d30 !== null) && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <ChangeBadge pct={detail.priceChangePct.h24} label="24h" />
+                          <ChangeBadge pct={detail.priceChangePct.d7} label="7d" />
+                          <ChangeBadge pct={detail.priceChangePct.d30} label="30d" />
+                        </div>
+                      )}
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {detail.analysisSignals.map((sig) => (
+                          <div
+                            key={sig.label}
+                            className="rounded-2xl border border-[#E5DEC9] bg-[#F4EFE6]/70 p-3.5"
                           >
-                            {cat}
-                          </span>
+                            <div className="flex items-center gap-2">
+                              {sig.status === "good" && (
+                                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#156141]" />
+                              )}
+                              {sig.status === "warn" && (
+                                <AlertTriangle className="h-4 w-4 shrink-0 text-[#9A5B13]" />
+                              )}
+                              {sig.status === "bad" && (
+                                <ShieldAlert className="h-4 w-4 shrink-0 text-[#A62626]" />
+                              )}
+                              {sig.status === "neutral" && (
+                                <Activity className="h-4 w-4 shrink-0 text-[#1B4332]" />
+                              )}
+                              <p className="text-xs font-bold text-[#181613]">{sig.label}</p>
+                            </div>
+                            <p className="mt-1.5 text-xs leading-relaxed text-[#655F56]">
+                              {sig.detail}
+                            </p>
+                          </div>
                         ))}
                       </div>
-                    )}
 
-                    <div className="flex flex-wrap gap-2 border-t border-[#E5DEC9] pt-3">
-                      {detail.links.website && (
-                        <a
-                          href={detail.links.website}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="sapa-btn-secondary min-h-[34px] px-3 py-1 text-xs"
-                        >
-                          <Globe className="h-3.5 w-3.5" />
-                          Website
-                        </a>
-                      )}
-                      {detail.links.twitter && (
-                        <a
-                          href={detail.links.twitter}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="sapa-btn-secondary min-h-[34px] px-3 py-1 text-xs"
-                        >
-                          X / Twitter
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
-                      <a
-                        href={detail.links.solscan}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="sapa-btn-secondary min-h-[34px] px-3 py-1 text-xs"
-                      >
-                        Solscan
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                      {detail.links.coingecko && (
-                        <a
-                          href={detail.links.coingecko}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="sapa-btn-secondary min-h-[34px] px-3 py-1 text-xs"
-                        >
-                          CoinGecko
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
-                    </div>
-                  </section>
-
-                  {/* Asset-Specific News */}
-                  <section className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Newspaper className="h-4 w-4 text-[#1B4332]" />
-                        <h2 className="font-display text-base font-bold text-[#181613]">
-                          {detail.assetNews.length > 0
-                            ? `${detail.symbol} News & Headlines`
-                            : "Solana & Market Pulse"}
-                        </h2>
-                      </div>
-                      <span className="text-[11px] font-semibold text-[#655F56]">
-                        Via CoinGecko News
-                      </span>
-                    </div>
-
-                    {detail.assetNews.length === 0 && (
-                      <p className="text-xs text-[#655F56]">
-                        No CoinGecko headlines specifically tag {detail.symbol} right now.
-                        Latest broader market headlines:
-                      </p>
-                    )}
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {(detail.assetNews.length > 0
-                        ? detail.assetNews
-                        : detail.marketPulseNews
-                      ).map((art) => (
-                        <a
-                          key={art.id}
-                          href={art.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="sapa-card-soft group flex items-start justify-between gap-3 p-4 transition hover:border-[#1B4332]/40"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-[#1B4332]">
-                              <span className="rounded-full bg-[#E3F1E9] px-2 py-0.5">
-                                {art.sourceName}
-                              </span>
-                              <span className="font-mono-num text-[#655F56]">
-                                {formatCompactAge(art.postedAt)}
-                              </span>
-                            </div>
-                            <h3 className="mt-1.5 line-clamp-2 text-xs font-bold leading-snug text-[#181613] group-hover:text-[#1B4332]">
-                              {art.title}
-                            </h3>
+                      {detail.gtScoreDetails && (
+                        <div className="rounded-2xl border border-[#E5DEC9] bg-[#FBF9F4] p-4">
+                          <p className="text-xs font-bold text-[#181613]">
+                            CoinGecko Onchain Quality Breakdown
+                          </p>
+                          <div className="mt-3 grid gap-2.5 sm:grid-cols-5">
+                            {(
+                              [
+                                ["Pool", detail.gtScoreDetails.pool],
+                                ["Txns", detail.gtScoreDetails.transaction],
+                                ["Age", detail.gtScoreDetails.creation],
+                                ["Info", detail.gtScoreDetails.info],
+                                ["Holders", detail.gtScoreDetails.holders],
+                              ] as const
+                            ).map(([pillar, val]) => (
+                              <div key={pillar} className="space-y-1">
+                                <div className="flex items-center justify-between text-[11px]">
+                                  <span className="font-semibold text-[#655F56]">{pillar}</span>
+                                  <span className="font-mono-num font-bold text-[#181613]">
+                                    {val !== null ? Math.round(val) : "—"}
+                                  </span>
+                                </div>
+                                <div className="h-1.5 overflow-hidden rounded-full bg-[#EAE2D3]">
+                                  <div
+                                    className="h-full rounded-full bg-[#1B4332]"
+                                    style={{
+                                      width: `${val !== null ? Math.min(100, Math.max(4, val)) : 0}%`,
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            ))}
                           </div>
-                          <ExternalLink className="mt-1 h-3.5 w-3.5 shrink-0 text-[#655F56]" />
-                        </a>
-                      ))}
-                    </div>
-                  </section>
+                        </div>
+                      )}
+                    </section>
+                  )}
+
+                  {/* TAB 4: NEWS */}
+                  {effectiveTab === "news" && (
+                    <section className="sapa-card space-y-3 p-5 sm:p-6">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Newspaper className="h-4 w-4 text-[#1B4332]" />
+                          <h2 className="font-display text-base font-bold text-[#181613]">
+                            {detail.assetNews.length > 0
+                              ? `${detail.symbol} News & Headlines`
+                              : "Solana & Market Pulse"}
+                          </h2>
+                        </div>
+                        <span className="text-[11px] font-semibold text-[#655F56]">
+                          Via CoinGecko News
+                        </span>
+                      </div>
+
+                      {detail.assetNews.length === 0 && (
+                        <p className="text-xs text-[#655F56]">
+                          No CoinGecko headlines specifically tag {detail.symbol} right now.
+                          Latest broader market headlines:
+                        </p>
+                      )}
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {(detail.assetNews.length > 0
+                          ? detail.assetNews
+                          : detail.marketPulseNews
+                        ).map((art) => (
+                          <a
+                            key={art.id}
+                            href={art.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="sapa-card-soft group flex items-start justify-between gap-3 p-4 transition hover:border-[#1B4332]/40"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-[#1B4332]">
+                                <span className="rounded-full bg-[#E3F1E9] px-2 py-0.5">
+                                  {art.sourceName}
+                                </span>
+                                <span className="font-mono-num text-[#655F56]">
+                                  {formatCompactAge(art.postedAt)}
+                                </span>
+                              </div>
+                              <h3 className="mt-1.5 line-clamp-2 text-xs font-bold leading-snug text-[#181613] group-hover:text-[#1B4332]">
+                                {art.title}
+                              </h3>
+                            </div>
+                            <ExternalLink className="mt-1 h-3.5 w-3.5 shrink-0 text-[#655F56]" />
+                          </a>
+                        ))}
+                      </div>
+                    </section>
+                  )}
                 </div>
 
-                {/* Right 4 Columns: Sticky Trade / Shield-Gated Swap Rail */}
-                <div className="space-y-4 lg:sticky lg:top-24 lg:col-span-4">
+                {/* Right 4 Columns (Desktop Sticky Action Rail) */}
+                <div className="hidden space-y-4 lg:sticky lg:top-24 lg:col-span-4 lg:block">
                   {detail.kind === "token" && detail.shield ? (
                     <ShieldGatedSapaSwap
                       key={detail.mint}
@@ -1026,26 +1138,87 @@ export function AssetDetailClient({ mint }: { mint: string }) {
         )}
       </div>
 
-      {/* Mobile Sticky Quick Trade Bar for RWAs */}
-      {detail && detail.kind !== "token" && (
+      {/* Mobile Sticky Quick Trade Bar (RWAs & Tokens) */}
+      {detail && (
         <div className="fixed inset-x-0 bottom-20 z-30 mx-auto max-w-md px-4 lg:hidden">
-          <div className="flex items-center gap-2 rounded-full border border-[#E5DEC9] bg-[#FBF9F4]/95 p-1.5 shadow-lg backdrop-blur-md">
-            <button
-              type="button"
-              onClick={() => setTradeModalSide("buy")}
-              className="sapa-btn-primary min-h-[40px] flex-1 px-4 py-2 text-xs"
-            >
-              Buy {detail.symbol}
-            </button>
-            {heldHolding && heldHolding.uiAmount > 0 && (
+          {detail.kind === "token" && detail.shield ? (
+            <div className="flex items-center gap-2 rounded-full border border-[#E5DEC9] bg-[#FBF9F4]/95 p-1.5 shadow-lg backdrop-blur-md">
               <button
                 type="button"
-                onClick={() => setTradeModalSide("sell")}
-                className="inline-flex min-h-[40px] flex-1 cursor-pointer items-center justify-center rounded-full bg-[#C84B31] px-4 py-2 text-xs font-bold text-[#FBF9F4]"
+                onClick={() => setActiveTab("shield")}
+                className={cn(
+                  "inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-extrabold",
+                  detail.shield.verdict === "SAFE" && "bg-[#E3F1E9] text-[#156141]",
+                  detail.shield.verdict === "CAUTION" && "bg-[#F8ECD6] text-[#9A5B13]",
+                  detail.shield.verdict === "AVOID" && "bg-[#F7E2E0] text-[#A62626]"
+                )}
               >
-                Sell {detail.symbol}
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {detail.shield.verdict}
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => setMobileSwapOpen(true)}
+                className="sapa-btn-primary min-h-[40px] flex-1 px-4 py-2 text-xs"
+              >
+                <ArrowDownUp className="h-3.5 w-3.5" />
+                SAPA Swap {detail.symbol}
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 rounded-full border border-[#E5DEC9] bg-[#FBF9F4]/95 p-1.5 shadow-lg backdrop-blur-md">
+              <button
+                type="button"
+                onClick={() => setTradeModalSide("buy")}
+                className="sapa-btn-primary min-h-[40px] flex-1 px-4 py-2 text-xs"
+              >
+                Buy {detail.symbol}
+              </button>
+              {heldHolding && heldHolding.uiAmount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setTradeModalSide("sell")}
+                  className="inline-flex min-h-[40px] flex-1 cursor-pointer items-center justify-center rounded-full bg-[#C84B31] px-4 py-2 text-xs font-bold text-[#FBF9F4]"
+                >
+                  Sell {detail.symbol}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Mobile Bottom Sheet Modal for Shield-Gated SAPA Swap */}
+      {mobileSwapOpen && detail?.kind === "token" && detail.shield && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#181613]/45 p-0 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileSwapOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-t-3xl bg-[#F4EFE6] p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between px-1">
+              <span className="font-display text-sm font-bold text-[#181613]">
+                Swap {detail.symbol}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileSwapOpen(false)}
+                aria-label="Close swap sheet"
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <ShieldGatedSapaSwap
+              key={`mobile-${detail.mint}`}
+              audit={detail.shield}
+              onSwapSuccess={() => {
+                setMobileSwapOpen(false);
+                void refreshWalletData(walletAddress);
+              }}
+            />
           </div>
         </div>
       )}
