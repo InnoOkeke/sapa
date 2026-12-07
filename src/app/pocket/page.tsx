@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
+import { readClientCache, writeClientCache } from "@/lib/client-cache";
 import { formatFiat } from "@/lib/currencies";
 import type { MultiFiatRates, NewsArticle, WalletSummaryResponse } from "@/lib/types";
 import { cn, formatCompactAge, shortenAddress } from "@/lib/utils";
@@ -28,11 +29,15 @@ export default function PocketPage() {
   const { currency } = useCurrency();
 
   const [filter, setFilter] = useState<HoldingFilter>("all");
-  const [rates, setRates] = useState<MultiFiatRates | null>(null);
+  const [rates, setRates] = useState<MultiFiatRates | null>(() =>
+    readClientCache<MultiFiatRates>("rates")
+  );
   const [summary, setSummary] = useState<WalletSummaryResponse | null>(null);
-  const [news, setNews] = useState<NewsArticle[]>([]);
+  const [news, setNews] = useState<NewsArticle[]>(
+    () => readClientCache<NewsArticle[]>("pocket:news") || []
+  );
   const [loading, setLoading] = useState(false);
-  const [loadingNews, setLoadingNews] = useState(true);
+  const [loadingNews, setLoadingNews] = useState(() => !readClientCache("pocket:news"));
   const [error, setError] = useState<string | null>(null);
 
   const activeAddress = connected && publicKey ? publicKey.toBase58() : "";
@@ -53,6 +58,7 @@ export default function PocketPage() {
         throw new Error(ratesJson.error || "Failed to load CoinGecko FX rates.");
       }
       setRates(ratesJson);
+      writeClientCache("rates", ratesJson, 60_000);
 
       if (walletRes) {
         const walletJson = (await walletRes.json()) as WalletSummaryResponse & { error?: string };
@@ -83,12 +89,14 @@ export default function PocketPage() {
   }, [activeAddress, loadData]);
 
   useEffect(() => {
+    if (readClientCache("pocket:news")) return;
     let cancelled = false;
-    fetch("/api/news?perPage=6", { cache: "no-store" })
+    fetch("/api/news?perPage=6")
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { articles?: NewsArticle[] } | null) => {
         if (!cancelled && data?.articles) {
           setNews(data.articles);
+          writeClientCache("pocket:news", data.articles, 300_000);
         }
       })
       .catch(() => {})
@@ -293,7 +301,12 @@ export default function PocketPage() {
                         key={h.mint}
                         className="sapa-card-soft flex items-center justify-between gap-3 p-4 transition hover:border-[#1B4332]/35"
                       >
-                        <div className="flex min-w-0 items-center gap-3">
+                        <Link
+                          href={`/markets/${encodeURIComponent(h.mint)}?kind=${
+                            h.category === "stock" ? "stock" : "token"
+                          }`}
+                          className="flex min-w-0 flex-1 items-center gap-3"
+                        >
                           {h.imageUrl ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
@@ -324,10 +337,14 @@ export default function PocketPage() {
                               {h.symbol}
                             </p>
                           </div>
-                        </div>
+                        </Link>
 
                         <div className="flex shrink-0 items-center gap-2.5 text-right">
-                          <div>
+                          <Link
+                            href={`/markets/${encodeURIComponent(h.mint)}?kind=${
+                              h.category === "stock" ? "stock" : "token"
+                            }`}
+                          >
                             <p className="font-mono-num text-sm font-bold text-[#181613]">
                               {h.valueUsd !== null ? toFiat(h.valueUsd) : "Unpriced"}
                             </p>
@@ -342,16 +359,16 @@ export default function PocketPage() {
                                 {h.change24hPct.toFixed(2)}%
                               </p>
                             )}
-                          </div>
+                          </Link>
                           <Link
                             href={
                               h.category === "stock"
-                                ? "/markets?tab=stocks"
+                                ? `/markets/${encodeURIComponent(h.mint)}?kind=stock`
                                 : `/guard?mint=${encodeURIComponent(h.mint)}`
                             }
                             title={
                               h.category === "stock"
-                                ? "Trade in Markets"
+                                ? "View asset & trade"
                                 : "Run SAPA Shield check"
                             }
                             className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E5DEC9] bg-[#F4EFE6] text-[#1B4332] transition hover:border-[#1B4332]/40 hover:bg-[#E3F1E9]"

@@ -218,3 +218,99 @@ export interface InvoiceRecord {
   createdAt: string;
   paidAt: string | null;
 }
+
+export type AssetKind = "token" | "stock" | "commodity";
+
+export type ChartRangeKey = "1h" | "24h" | "7d" | "30d" | "90d";
+
+export interface ChartCandlePoint {
+  timestamp: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface AssetChartResponse {
+  mint: string;
+  range: ChartRangeKey;
+  source: "pool_ohlcv" | "coin_market_chart";
+  points: ChartCandlePoint[];
+  changePct: number | null;
+  startPriceUsd: number | null;
+  endPriceUsd: number | null;
+  updatedAt: string;
+}
+
+export interface AnalysisSignal {
+  label: string;
+  status: "good" | "warn" | "bad" | "neutral";
+  detail: string;
+}
+
+export interface AssetDetailResponse {
+  mint: string;
+  kind: AssetKind;
+  assetClass?: "equity" | "etf";
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  bannerImageUrl: string | null;
+  decimals: number;
+  coingeckoCoinId: string | null;
+  verified: boolean;
+  issuer: string | null;
+  categories: string[];
+  description: string | null;
+  links: {
+    website: string | null;
+    twitter: string | null;
+    telegram: string | null;
+    discord: string | null;
+    solscan: string;
+    coingecko: string | null;
+  };
+  priceUsd: number | null;
+  referenceSymbol: string | null;
+  referencePriceUsd: number | null;
+  spreadPct: number | null;
+  priceChangePct: {
+    m5: number | null;
+    h1: number | null;
+    h6: number | null;
+    h24: number | null;
+    d7: number | null;
+    d30: number | null;
+  };
+  high24hUsd: number | null;
+  low24hUsd: number | null;
+  athUsd: number | null;
+  athChangePct: number | null;
+  marketCapUsd: number | null;
+  fdvUsd: number | null;
+  volume24hUsd: number | null;
+  liquidityUsd: number | null;
+  circulatingSupply: number | null;
+  totalSupply: number | null;
+  poolAddress: string | null;
+  poolName: string | null;
+  poolCreatedAt: string | null;
+  gtScore: number | null;
+  gtScoreDetails: {
+    pool: number | null;
+    transaction: number | null;
+    creation: number | null;
+    info: number | null;
+    holders: number | null;
+  } | null;
+  holdersCount: number | null;
+  top10HolderPct: number | null;
+  developerHoldingPct: number | null;
+  shield: TokenShieldReport | null;
+  analysisHeadline: string;
+  analysisSignals: AnalysisSignal[];
+  assetNews: NewsArticle[];
+  marketPulseNews: NewsArticle[];
+  updatedAt: string;
+}

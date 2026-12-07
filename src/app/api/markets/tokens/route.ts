@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getSolanaMarketTokens } from "@/lib/server/coingecko";
+import { cacheHeaders } from "@/lib/server/cache";
+import { getSolanaMarketTokensCached } from "@/lib/server/coingecko";
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -7,12 +8,17 @@ export async function GET(req: Request) {
   const mode = rawMode === "top_traded" ? "top_traded" : "trending";
 
   try {
-    const tokens = await getSolanaMarketTokens(mode);
-    return NextResponse.json({
-      updatedAt: new Date().toISOString(),
-      mode,
-      tokens,
-    });
+    const { data: tokens, cacheStatus } = await getSolanaMarketTokensCached(mode);
+    return NextResponse.json(
+      {
+        updatedAt: new Date().toISOString(),
+        mode,
+        tokens,
+      },
+      {
+        headers: cacheHeaders(60, 120, cacheStatus),
+      }
+    );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to load Solana market tokens.";

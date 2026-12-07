@@ -23,10 +23,12 @@ Instead of forcing everyday freelancers to juggle five separate crypto dashboard
    - Separates **Stocks & RWAs**, **Cash (Stablecoins)**, and **Crypto**.
    - Generates a plain-English **Weekly Money Note** from live CoinGecko Wallet PnL and recent onchain DEX trades, alongside a live **CoinGecko Market News** feed.
 
-2. **Markets: Watchlist, Tokens, Stocks & Commodities (`/markets`)**
+2. **Markets, Asset Details & Charts (`/markets` & `/markets/[mint]`)**
    - **Watchlist (`★`):** Star or unstar any Solana token, tokenized stock, or commodity — persisted per wallet in **Neon Postgres** (`watchlist_items`).
-   - **Tokens (`Trending` / `Top Traded`):** Live Solana DEX pools across **24h / 6h / 1h / 5m** timeframes showing price, % change, volume, pool age, and liquidity. Tapping any token opens **SAPA Swap** for a Shield check first.
+   - **Tokens (`Trending` / `Top Traded`):** Live Solana DEX pools across **24h / 6h / 1h / 5m** timeframes showing price, % change, volume, pool age, and liquidity.
    - **Stocks (`All` / `Equities` / `ETFs`) & Commodities (`All` / `Ondo` / `xStocks`):** CoinGecko-verified tokenized US stocks, ETFs, and gold/silver/oil RWAs on Solana with **direct Buy** (no Shield gate) and automatic **Sell** buttons whenever you hold a balance, routed via **Jupiter Mainnet**.
+   - **Premium Asset Details (`/markets/[mint]`):** Scrubbable multi-timeframe OHLCV & line/candle charts (`1H / 24H / 7D / 30D / 90D`), live SAPA analysis signals & CoinGecko 5-pillar GT Score breakdown, asset descriptions & official links, asset-filtered news headlines, direct RWA trading & peg spread, or full **SAPA Shield** guard report + Swap for SPL tokens.
+   - **3-Layer Edge Caching:** Uses in-isolate RAM + **Cloudflare KV (`SAPA_CACHE`)** + browser `sessionStorage` SWR + `Cache-Control` headers to keep Market, Chart, and CoinGecko feeds instant without external Redis.
 
 3. **SAPA Swap — Shield-Gated Swaps (`/guard`)**
    - Built for newly listed and long-tail SPL tokens: paste any Solana mint or search pools by name/symbol to run a live **SAPA Shield** audit (**SAFE / CAUTION / AVOID**) across mint authority, freeze authority, top-10 holder concentration, pool liquidity, pool age, and recent DEX buy/sell flow before unlocking **SAPA Swap** (plus a shareable **Check Blink** at `/api/actions/check/[mint]`).
@@ -46,7 +48,7 @@ All CoinGecko requests run strictly server-side (zero API keys exposed to the br
 |---|---|
 | Multi-fiat FX rates (`NGN, USD, EUR, GBP, PHP, CAD, AUD, MYR`) | `GET /simple/price` |
 | Live Market News in Pocket | `GET /news` |
-| Trending & Top Traded Solana pools (`24h/6h/1h/5m`) | `GET /onchain/networks/solana/trending_pools`, `GET /onchain/networks/solana/pools?sort=h24_volume_usd_desc` |
+| Live Markets, Watchlist & Asset Details | `GET /onchain/networks/solana/trending_pools`, `pools?sort=h24_volume_usd_desc`, `/coins/{id}`, `/onchain/networks/solana/pools/{pool}/ohlcv/{timeframe}`, `/coins/{id}/market_chart` |
 | Live wallet & watchlist pricing / metadata | `GET /onchain/simple/networks/solana/token_price/{mints}`, `GET /onchain/networks/solana/tokens/multi/{mints}?include=top_pools` |
 | SAPA Shield security, holders, pools & trade flow | `GET /onchain/networks/solana/tokens/{mint}/info`, `/top_holders`, `/pools`, `/pools/{pool}/trades` |
 | Token discovery by name/symbol | `GET /onchain/search/pools?network=solana` |

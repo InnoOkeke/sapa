@@ -12,6 +12,12 @@
     "NEXT_PUBLIC_APP_URL": "https://sapa.inno-okeke.workers.dev",
     "NEXT_PUBLIC_SOLANA_RPC_URL": "https://solana-rpc.publicnode.com"
   },
+  "kv_namespaces": [
+    {
+      "binding": "SAPA_CACHE",
+      "id": "7b83533eb72e4d328d901e64ea1b5c15"
+    }
+  ],
   "observability": {
     "enabled": true
   }

@@ -1,13 +1,19 @@
 import { NextResponse } from "next/server";
-import { getLiveSolanaTokenizedStocks } from "@/lib/server/coingecko";
+import { cacheHeaders } from "@/lib/server/cache";
+import { getLiveSolanaTokenizedStocksCached } from "@/lib/server/coingecko";
 
 export async function GET() {
   try {
-    const stocks = await getLiveSolanaTokenizedStocks();
-    return NextResponse.json({
-      updatedAt: new Date().toISOString(),
-      stocks,
-    });
+    const { data: stocks, cacheStatus } = await getLiveSolanaTokenizedStocksCached();
+    return NextResponse.json(
+      {
+        updatedAt: new Date().toISOString(),
+        stocks,
+      },
+      {
+        headers: cacheHeaders(120, 300, cacheStatus),
+      }
+    );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to load live Solana tokenized stocks.";

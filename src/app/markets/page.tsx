@@ -19,6 +19,7 @@ import {
   type TradeAssetTarget,
 } from "@/components/markets/AssetTradeModal";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
+import { readClientCache, writeClientCache } from "@/lib/client-cache";
 import { formatCompactUsd, formatFiat, formatTokenPrice } from "@/lib/currencies";
 import type {
   MarketCommodityItem,
@@ -84,10 +85,18 @@ function MarketsInner() {
   const [stockFilter, setStockFilter] = useState<StockClassFilter>("all");
   const [commodityFilter, setCommodityFilter] = useState<CommodityIssuerFilter>("all");
 
-  const [rates, setRates] = useState<MultiFiatRates | null>(null);
-  const [tokens, setTokens] = useState<MarketTokenItem[]>([]);
-  const [stocks, setStocks] = useState<TokenizedStockItem[]>([]);
-  const [commodities, setCommodities] = useState<MarketCommodityItem[]>([]);
+  const [rates, setRates] = useState<MultiFiatRates | null>(() =>
+    readClientCache<MultiFiatRates>("rates")
+  );
+  const [tokens, setTokens] = useState<MarketTokenItem[]>(
+    () => readClientCache<MarketTokenItem[]>("markets:tokens:trending") || []
+  );
+  const [stocks, setStocks] = useState<TokenizedStockItem[]>(
+    () => readClientCache<TokenizedStockItem[]>("markets:stocks") || []
+  );
+  const [commodities, setCommodities] = useState<MarketCommodityItem[]>(
+    () => readClientCache<MarketCommodityItem[]>("markets:commodities") || []
+  );
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
   const [holdings, setHoldings] = useState<WalletHolding[]>([]);
 
@@ -104,10 +113,14 @@ function MarketsInner() {
   const walletAddress = connected && publicKey ? publicKey.toBase58() : "";
 
   useEffect(() => {
-    fetch("/api/rates", { cache: "no-store" })
+    if (readClientCache<MultiFiatRates>("rates")) return;
+    fetch("/api/rates")
       .then((r) => (r.ok ? r.json() : null))
       .then((data: MultiFiatRates | null) => {
-        if (data) setRates(data);
+        if (data) {
+          setRates(data);
+          writeClientCache("rates", data, 60_000);
+        }
       })
       .catch(() => {});
   }, []);
@@ -146,16 +159,28 @@ function MarketsInner() {
     };
   }, [walletAddress, refreshWalletState]);
 
-  const loadTokens = useCallback(async (mode: TokenMode) => {
+  const loadTokens = useCallback(async (mode: TokenMode, force = false) => {
+    const cacheKey = `markets:tokens:${mode}`;
+    if (!force) {
+      const cached = readClientCache<MarketTokenItem[]>(cacheKey);
+      if (cached) {
+        setTokens(cached);
+        setTabError(null);
+        return;
+      }
+    }
     setLoadingTab(true);
     setTabError(null);
     try {
-      const res = await fetch(`/api/markets/tokens?mode=${mode}`, { cache: "no-store" });
+      const res = await fetch(`/api/markets/tokens?mode=${mode}`, {
+        cache: force ? "no-store" : "default",
+      });
       const json = (await res.json()) as { tokens?: MarketTokenItem[]; error?: string };
       if (!res.ok || !json.tokens) {
         throw new Error(json.error || "Could not load Solana market tokens.");
       }
       setTokens(json.tokens);
+      writeClientCache(cacheKey, json.tokens, 90_000);
     } catch (err) {
       setTabError(err instanceof Error ? err.message : "Failed to load tokens.");
     } finally {
@@ -163,16 +188,28 @@ function MarketsInner() {
     }
   }, []);
 
-  const loadStocks = useCallback(async () => {
+  const loadStocks = useCallback(async (force = false) => {
+    const cacheKey = "markets:stocks";
+    if (!force) {
+      const cached = readClientCache<TokenizedStockItem[]>(cacheKey);
+      if (cached) {
+        setStocks(cached);
+        setTabError(null);
+        return;
+      }
+    }
     setLoadingTab(true);
     setTabError(null);
     try {
-      const res = await fetch("/api/stocks", { cache: "no-store" });
+      const res = await fetch("/api/stocks", {
+        cache: force ? "no-store" : "default",
+      });
       const json = (await res.json()) as { stocks?: TokenizedStockItem[]; error?: string };
       if (!res.ok || !json.stocks) {
         throw new Error(json.error || "Could not load Solana tokenized stocks.");
       }
       setStocks(json.stocks);
+      writeClientCache(cacheKey, json.stocks, 180_000);
     } catch (err) {
       setTabError(err instanceof Error ? err.message : "Failed to load stocks.");
     } finally {
@@ -180,11 +217,22 @@ function MarketsInner() {
     }
   }, []);
 
-  const loadCommodities = useCallback(async () => {
+  const loadCommodities = useCallback(async (force = false) => {
+    const cacheKey = "markets:commodities";
+    if (!force) {
+      const cached = readClientCache<MarketCommodityItem[]>(cacheKey);
+      if (cached) {
+        setCommodities(cached);
+        setTabError(null);
+        return;
+      }
+    }
     setLoadingTab(true);
     setTabError(null);
     try {
-      const res = await fetch("/api/markets/commodities", { cache: "no-store" });
+      const res = await fetch("/api/markets/commodities", {
+        cache: force ? "no-store" : "default",
+      });
       const json = (await res.json()) as {
         commodities?: MarketCommodityItem[];
         error?: string;
@@ -193,6 +241,7 @@ function MarketsInner() {
         throw new Error(json.error || "Could not load Solana tokenized commodities.");
       }
       setCommodities(json.commodities);
+      writeClientCache(cacheKey, json.commodities, 180_000);
     } catch (err) {
       setTabError(err instanceof Error ? err.message : "Failed to load commodities.");
     } finally {
@@ -206,9 +255,9 @@ function MarketsInner() {
       if (cancelled) return;
       if (activeTab === "tokens") {
         void loadTokens(tokenMode);
-      } else if (activeTab === "stocks" && stocks.length === 0) {
+      } else if (activeTab === "stocks") {
         void loadStocks();
-      } else if (activeTab === "commodities" && commodities.length === 0) {
+      } else if (activeTab === "commodities") {
         void loadCommodities();
       } else if (activeTab === "watchlist" && walletAddress) {
         void refreshWalletState(walletAddress);
@@ -220,8 +269,6 @@ function MarketsInner() {
   }, [
     activeTab,
     tokenMode,
-    stocks.length,
-    commodities.length,
     walletAddress,
     loadTokens,
     loadStocks,
@@ -334,9 +381,9 @@ function MarketsInner() {
   );
 
   const handleRefresh = () => {
-    if (activeTab === "tokens") void loadTokens(tokenMode);
-    else if (activeTab === "stocks") void loadStocks();
-    else if (activeTab === "commodities") void loadCommodities();
+    if (activeTab === "tokens") void loadTokens(tokenMode, true);
+    else if (activeTab === "stocks") void loadStocks(true);
+    else if (activeTab === "commodities") void loadCommodities(true);
     else if (walletAddress) void refreshWalletState(walletAddress);
   };
 
@@ -594,7 +641,9 @@ function MarketsInner() {
                   return (
                     <div
                       key={t.mint}
-                      onClick={() => router.push(`/guard?mint=${encodeURIComponent(t.mint)}`)}
+                      onClick={() =>
+                        router.push(`/markets/${encodeURIComponent(t.mint)}?kind=token`)
+                      }
                       className="grid cursor-pointer grid-cols-[minmax(0,1.4fr)_minmax(0,0.9fr)_minmax(0,0.85fr)] items-center gap-2 px-3 py-3 transition hover:bg-[#F4EFE6]/70 sm:px-5"
                     >
                       <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
@@ -711,22 +760,28 @@ function MarketsInner() {
                   return (
                     <div
                       key={stock.id}
-                      className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_auto] items-center gap-2 px-3 py-3 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,0.7fr)_auto] sm:px-5"
+                      onClick={() =>
+                        router.push(
+                          `/markets/${encodeURIComponent(stock.solanaMint)}?kind=stock`
+                        )
+                      }
+                      className="grid cursor-pointer grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_auto] items-center gap-2 px-3 py-3 transition hover:bg-[#F4EFE6]/70 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,0.7fr)_auto] sm:px-5"
                     >
                       <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
                         <button
                           type="button"
                           disabled={togglingMint === stock.solanaMint}
                           aria-label={starred ? `Remove ${stock.symbol}` : `Star ${stock.symbol}`}
-                          onClick={() =>
+                          onClick={(e) => {
+                            e.stopPropagation();
                             void toggleStar({
                               mint: stock.solanaMint,
                               kind: "stock",
                               symbol: stock.symbol,
                               name: stock.name,
                               imageUrl: stock.imageUrl,
-                            })
-                          }
+                            });
+                          }}
                           className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#655F56] transition hover:bg-[#EAE2D3]"
                         >
                           <Star
@@ -783,7 +838,10 @@ function MarketsInner() {
                       <div className="flex shrink-0 items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setTradeModal({ asset: targetAsset, side: "buy" })}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setTradeModal({ asset: targetAsset, side: "buy" });
+                          }}
                           className="sapa-btn-primary min-h-[32px] px-3 py-1 text-[11px]"
                         >
                           Buy
@@ -791,7 +849,10 @@ function MarketsInner() {
                         {held && (
                           <button
                             type="button"
-                            onClick={() => setTradeModal({ asset: targetAsset, side: "sell" })}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setTradeModal({ asset: targetAsset, side: "sell" });
+                            }}
                             className="inline-flex min-h-[32px] cursor-pointer items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#F7E2E0] px-3 py-1 text-[11px] font-bold text-[#C84B31] transition hover:bg-[#C84B31] hover:text-[#FBF9F4]"
                           >
                             Sell
@@ -846,22 +907,28 @@ function MarketsInner() {
                   return (
                     <div
                       key={c.id}
-                      className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,0.85fr)_auto] items-center gap-2 px-3 py-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_minmax(0,0.8fr)_auto] sm:px-5"
+                      onClick={() =>
+                        router.push(
+                          `/markets/${encodeURIComponent(c.solanaMint)}?kind=commodity`
+                        )
+                      }
+                      className="grid cursor-pointer grid-cols-[minmax(0,1.35fr)_minmax(0,0.85fr)_auto] items-center gap-2 px-3 py-3 transition hover:bg-[#F4EFE6]/70 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_minmax(0,0.8fr)_auto] sm:px-5"
                     >
                       <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
                         <button
                           type="button"
                           disabled={togglingMint === c.solanaMint}
                           aria-label={starred ? `Remove ${c.symbol}` : `Star ${c.symbol}`}
-                          onClick={() =>
+                          onClick={(e) => {
+                            e.stopPropagation();
                             void toggleStar({
                               mint: c.solanaMint,
                               kind: "commodity",
                               symbol: c.symbol,
                               name: c.name,
                               imageUrl: c.imageUrl,
-                            })
-                          }
+                            });
+                          }}
                           className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#655F56] transition hover:bg-[#EAE2D3]"
                         >
                           <Star
@@ -922,7 +989,10 @@ function MarketsInner() {
                       <div className="flex shrink-0 items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setTradeModal({ asset: targetAsset, side: "buy" })}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setTradeModal({ asset: targetAsset, side: "buy" });
+                          }}
                           className="sapa-btn-primary min-h-[32px] px-3 py-1 text-[11px]"
                         >
                           Buy
@@ -930,7 +1000,10 @@ function MarketsInner() {
                         {held && (
                           <button
                             type="button"
-                            onClick={() => setTradeModal({ asset: targetAsset, side: "sell" })}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setTradeModal({ asset: targetAsset, side: "sell" });
+                            }}
                             className="inline-flex min-h-[32px] cursor-pointer items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#F7E2E0] px-3 py-1 text-[11px] font-bold text-[#C84B31] transition hover:bg-[#C84B31] hover:text-[#FBF9F4]"
                           >
                             Sell
@@ -1010,22 +1083,26 @@ function MarketsInner() {
                     return (
                       <div
                         key={w.id}
-                        className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_auto] items-center gap-2 px-3 py-3 sm:px-5"
+                        onClick={() =>
+                          router.push(`/markets/${encodeURIComponent(w.mint)}?kind=${w.kind}`)
+                        }
+                        className="grid cursor-pointer grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_auto] items-center gap-2 px-3 py-3 transition hover:bg-[#F4EFE6]/70 sm:px-5"
                       >
                         <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
                           <button
                             type="button"
                             disabled={togglingMint === w.mint}
                             aria-label={`Remove ${w.symbol} from watchlist`}
-                            onClick={() =>
+                            onClick={(e) => {
+                              e.stopPropagation();
                               void toggleStar({
                                 mint: w.mint,
                                 kind: w.kind,
                                 symbol: w.symbol,
                                 name: w.name,
                                 imageUrl: w.imageUrl,
-                              })
-                            }
+                              });
+                            }}
                             className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-[#EAE2D3]"
                           >
                             <Star className="h-4 w-4 fill-[#F4C95D] text-[#D99B16]" />
@@ -1068,6 +1145,7 @@ function MarketsInner() {
                           {w.kind === "token" ? (
                             <Link
                               href={`/guard?mint=${encodeURIComponent(w.mint)}`}
+                              onClick={(e) => e.stopPropagation()}
                               className="sapa-btn-primary min-h-[32px] px-3 py-1 text-[11px]"
                             >
                               <ShieldCheck className="h-3 w-3" />
@@ -1077,7 +1155,10 @@ function MarketsInner() {
                             <>
                               <button
                                 type="button"
-                                onClick={() => setTradeModal({ asset: targetAsset, side: "buy" })}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setTradeModal({ asset: targetAsset, side: "buy" });
+                                }}
                                 className="sapa-btn-primary min-h-[32px] px-3 py-1 text-[11px]"
                               >
                                 Buy
@@ -1085,7 +1166,10 @@ function MarketsInner() {
                               {held && (
                                 <button
                                   type="button"
-                                  onClick={() => setTradeModal({ asset: targetAsset, side: "sell" })}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setTradeModal({ asset: targetAsset, side: "sell" });
+                                  }}
                                   className="inline-flex min-h-[32px] cursor-pointer items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#F7E2E0] px-3 py-1 text-[11px] font-bold text-[#C84B31] transition hover:bg-[#C84B31] hover:text-[#FBF9F4]"
                                 >
                                   Sell
