@@ -1,4 +1,12 @@
-import { doublePrecision, index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import {
+  bigserial,
+  doublePrecision,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+} from "drizzle-orm/pg-core";
 
 export const invoices = pgTable(
   "invoices",
@@ -48,3 +56,64 @@ export const watchlistItems = pgTable(
 
 export type WatchlistItem = typeof watchlistItems.$inferSelect;
 export type NewWatchlistItem = typeof watchlistItems.$inferInsert;
+
+export const swaps = pgTable(
+  "swaps",
+  {
+    signature: text("signature").primaryKey(),
+    walletAddress: text("wallet_address").notNull(),
+    side: text("side").notNull(),
+    source: text("source").notNull(),
+    inputMint: text("input_mint").notNull(),
+    outputMint: text("output_mint").notNull(),
+    inputSymbol: text("input_symbol").notNull(),
+    outputSymbol: text("output_symbol").notNull(),
+    inputAmount: doublePrecision("input_amount").notNull(),
+    outputAmount: doublePrecision("output_amount").notNull(),
+    inputUsd: doublePrecision("input_usd"),
+    slippageBps: integer("slippage_bps").notNull().default(100),
+    status: text("status").notNull().default("CONFIRMED"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("idx_swaps_wallet_created").on(table.walletAddress, table.createdAt)]
+);
+
+export type SwapRecord = typeof swaps.$inferSelect;
+export type NewSwapRecord = typeof swaps.$inferInsert;
+
+export const clientEvents = pgTable(
+  "client_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    kind: text("kind").notNull(),
+    code: text("code"),
+    message: text("message").notNull(),
+    walletName: text("wallet_name"),
+    walletAddress: text("wallet_address"),
+    path: text("path"),
+    userAgent: text("user_agent"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("idx_client_events_created").on(table.createdAt)]
+);
+
+export type NewClientEvent = typeof clientEvents.$inferInsert;
+
+export const portfolioSnapshots = pgTable(
+  "portfolio_snapshots",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    walletAddress: text("wallet_address").notNull(),
+    totalUsd: doublePrecision("total_usd").notNull(),
+    stocksUsd: doublePrecision("stocks_usd").notNull(),
+    cryptoUsd: doublePrecision("crypto_usd").notNull(),
+    stableUsd: doublePrecision("stable_usd").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_portfolio_snapshots_wallet_created").on(table.walletAddress, table.createdAt),
+  ]
+);
+
+export type PortfolioSnapshotRecord = typeof portfolioSnapshots.$inferSelect;
+export type NewPortfolioSnapshot = typeof portfolioSnapshots.$inferInsert;

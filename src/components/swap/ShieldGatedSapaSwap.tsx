@@ -3,8 +3,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { ExternalLink, Loader2, Lock, ShieldAlert, Unlock } from "lucide-react";
+import {
+  SlippageControl,
+  readSavedSlippageBps,
+} from "@/components/swap/SlippageControl";
 import { USDC_MINT, WSOL_MINT, evaluateSwapBalance } from "@/lib/balance-check";
-import { signAndSendBase64Transaction } from "@/lib/client-solana";
+import {
+  pollSignatureStatusOnce,
+  signAndSendBase64Transaction,
+} from "@/lib/client-solana";
 import type { TokenShieldReport, WalletHolding, WalletSummaryResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -34,7 +41,7 @@ export function ShieldGatedSapaSwap({
   onSwapSuccess?: () => void;
 }) {
   const { connection } = useConnection();
-  const { publicKey, connected, sendTransaction, signTransaction } = useWallet();
+  const { publicKey, connected, wallet, sendTransaction, signTransaction } = useWallet();
 
   const [fetchedHoldings, setFetchedHoldings] = useState<{
     wallet: string;
@@ -88,6 +95,7 @@ export function ShieldGatedSapaSwap({
 
   const [payMint, setPayMint] = useState<string>(USDC_MINT);
   const [amount, setAmount] = useState("10");
+  const [slippageBps, setSlippageBps] = useState<number>(() => readSavedSlippageBps());
   const [quote, setQuote] = useState<SwapQuotePayload | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -95,9 +103,14 @@ export function ShieldGatedSapaSwap({
   const [preparedTx, setPreparedTx] = useState<{
     transactionBase64: string;
     lastValidBlockHeight?: number;
+    inputAmount: number;
+    outputAmount: number;
     createdAt: number;
   } | null>(null);
-  const [swapSig, setSwapSig] = useState<string | null>(null);
+  const [swapState, setSwapState] = useState<{
+    signature: string;
+    confirmed: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -108,6 +121,47 @@ export function ShieldGatedSapaSwap({
     }, 45_000);
     return () => clearTimeout(timer);
   }, [preparedTx]);
+
+  useEffect(() => {
+    if (!swapState || swapState.confirmed) return;
+    let cancelled = false;
+    let ticks = 0;
+    const id = setInterval(() => {
+      ticks += 1;
+      if (ticks > 30) {
+        clearInterval(id);
+        return;
+      }
+      void pollSignatureStatusOnce(swapState.signature)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.err) {
+            clearInterval(id);
+            setSwapState(null);
+            setError(`Onchain execution failed: ${res.err}`);
+            void fetch("/api/swaps", {
+              method: "PATCH",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ signature: swapState.signature }),
+            }).catch(() => {});
+          } else if (res.confirmed) {
+            clearInterval(id);
+            setSwapState({ signature: swapState.signature, confirmed: true });
+            void fetch("/api/swaps", {
+              method: "PATCH",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ signature: swapState.signature }),
+            }).catch(() => {});
+            onSwapSuccess?.();
+          }
+        })
+        .catch(() => {});
+    }, 4_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [onSwapSuccess, swapState]);
 
   const isUnlocked =
     audit.verdict === "SAFE" ||
@@ -156,7 +210,7 @@ export function ShieldGatedSapaSwap({
           outputMint: audit.mint,
           amountRaw,
           swapMode: "ExactIn",
-          slippageBps: 100,
+          slippageBps,
         }),
       });
       const json = (await res.json()) as SwapQuotePayload & { error?: string };
@@ -168,7 +222,7 @@ export function ShieldGatedSapaSwap({
     } finally {
       setQuoting(false);
     }
-  }, [amount, audit.mint, isUnlocked, payDecimals, payMint]);
+  }, [amount, audit.mint, isUnlocked, payDecimals, payMint, slippageBps]);
 
   useEffect(() => {
     if (!isUnlocked) return;
@@ -192,7 +246,7 @@ export function ShieldGatedSapaSwap({
     setPreparing(true);
     setPreparedTx(null);
     setError(null);
-    setSwapSig(null);
+    setSwapState(null);
     try {
       const freshQuoteRes = await fetch("/api/swap/quote", {
         method: "POST",
@@ -202,7 +256,7 @@ export function ShieldGatedSapaSwap({
           outputMint: audit.mint,
           amountRaw: freshAmountRaw,
           swapMode: "ExactIn",
-          slippageBps: 100,
+          slippageBps,
         }),
       });
       const freshQuoteJson = (await freshQuoteRes.json()) as SwapQuotePayload & {
@@ -231,9 +285,14 @@ export function ShieldGatedSapaSwap({
         throw new Error(buildJson.error || "Could not build SAPA Swap transaction.");
       }
 
+      const freshInHuman = Number(freshQuoteJson.quote.inAmount) / 10 ** payDecimals;
+      const freshOutHuman = Number(freshQuoteJson.quote.outAmount) / 10 ** audit.decimals;
+
       setPreparedTx({
         transactionBase64: buildJson.transactionBase64,
         lastValidBlockHeight: buildJson.lastValidBlockHeight,
+        inputAmount: Number.isFinite(freshInHuman) ? freshInHuman : val,
+        outputAmount: Number.isFinite(freshOutHuman) ? freshOutHuman : 0,
         createdAt: Date.now(),
       });
     } catch (err) {
@@ -243,31 +302,70 @@ export function ShieldGatedSapaSwap({
     }
   };
 
+  const persistSwapReceipt = useCallback(
+    (
+      signature: string,
+      status: "PENDING" | "CONFIRMED",
+      txPayload: NonNullable<typeof preparedTx>
+    ) => {
+      if (!walletAddr) return;
+      void fetch("/api/swaps", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          signature,
+          walletAddress: walletAddr,
+          side: "swap",
+          source: "shield",
+          inputMint: payMint,
+          outputMint: audit.mint,
+          inputSymbol: paySymbol,
+          outputSymbol: audit.symbol,
+          inputAmount: txPayload.inputAmount,
+          outputAmount: txPayload.outputAmount,
+          inputUsd: null,
+          slippageBps,
+          status,
+        }),
+      }).catch(() => {});
+    },
+    [audit.mint, audit.symbol, payMint, paySymbol, slippageBps, walletAddr]
+  );
+
   const handleApproveInWallet = async () => {
     if (!connected || !publicKey || !preparedTx || !isUnlocked) return;
     const txPayload = preparedTx;
     setSwapping(true);
     setError(null);
-    setSwapSig(null);
+    setSwapState(null);
     try {
-      const sig = await signAndSendBase64Transaction({
+      const result = await signAndSendBase64Transaction({
         transactionBase64: txPayload.transactionBase64,
         connection,
         sendTransaction,
         signTransaction,
         lastValidBlockHeight: txPayload.lastValidBlockHeight,
+        walletName: wallet?.adapter.name ?? null,
+        walletAddress: walletAddr,
+        onSubmitted: (sig) => {
+          setSwapState({ signature: sig, confirmed: false });
+          persistSwapReceipt(sig, "PENDING", txPayload);
+        },
       });
       setPreparedTx(null);
-      setSwapSig(sig);
-      if (holdings === undefined && walletAddr) {
-        fetch(`/api/wallet/${encodeURIComponent(walletAddr)}`, { cache: "no-store" })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((w: WalletSummaryResponse | null) => {
-            if (w?.holdings) setFetchedHoldings({ wallet: walletAddr, items: w.holdings });
-          })
-          .catch(() => {});
+      setSwapState({ signature: result.signature, confirmed: result.confirmed });
+      if (result.confirmed) {
+        persistSwapReceipt(result.signature, "CONFIRMED", txPayload);
+        if (holdings === undefined && walletAddr) {
+          fetch(`/api/wallet/${encodeURIComponent(walletAddr)}`, { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((w: WalletSummaryResponse | null) => {
+              if (w?.holdings) setFetchedHoldings({ wallet: walletAddr, items: w.holdings });
+            })
+            .catch(() => {});
+        }
+        onSwapSuccess?.();
       }
-      onSwapSuccess?.();
     } catch (err) {
       setPreparedTx(null);
       setError(err instanceof Error ? err.message : "Swap failed.");
@@ -486,14 +584,38 @@ export function ShieldGatedSapaSwap({
                   })} ${audit.symbol}`
                 : "—"}
             </p>
-            {quote && (
-              <div className="mt-2 flex items-center justify-between border-t border-[#E5DEC9]/70 pt-2 text-[11px] text-[#655F56]">
-                <span>Price impact</span>
-                <span className="font-mono-num font-bold text-[#181613]">
-                  {Number(quote.quote.priceImpactPct || 0).toFixed(2)}%
+            <div className="mt-2 space-y-1.5 border-t border-[#E5DEC9]/70 pt-2.5 text-[11px] text-[#655F56]">
+              <SlippageControl
+                valueBps={slippageBps}
+                onChangeBps={(next) => {
+                  setPreparedTx(null);
+                  setSlippageBps(next);
+                }}
+                disabled={preparing || swapping}
+              />
+              {quote && (
+                <div className="flex items-center justify-between">
+                  <span>Price impact</span>
+                  <span className="font-mono-num font-bold text-[#181613]">
+                    {Number(quote.quote.priceImpactPct || 0).toFixed(2)}%
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between">
+                <span>Est. network + priority fee</span>
+                <span className="font-mono-num font-semibold text-[#181613]">
+                  ~0.0005 SOL (max 0.001)
                 </span>
               </div>
-            )}
+              {!activeHoldings.some((h) => h.mint === audit.mint && h.uiAmount > 0) && (
+                <div className="flex items-center justify-between">
+                  <span>New token account rent</span>
+                  <span className="font-mono-num font-semibold text-[#181613]">
+                    ~0.0021 SOL (one-time)
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
 
           {connected && balancesReady && numAmount > 0 && !balanceCheck.sufficient && balanceCheck.reason && (
@@ -514,14 +636,22 @@ export function ShieldGatedSapaSwap({
             </p>
           )}
 
-          {swapSig && (
+          {swapState && (
             <a
-              href={`https://solscan.io/tx/${swapSig}`}
+              href={`https://solscan.io/tx/${swapState.signature}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-center gap-1.5 rounded-2xl bg-[#E3F1E9] px-4 py-3 text-xs font-bold text-[#156141]"
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-2xl px-4 py-3 text-xs font-bold",
+                swapState.confirmed
+                  ? "bg-[#E3F1E9] text-[#156141]"
+                  : "bg-[#F8ECD6] text-[#9A5B13]"
+              )}
             >
-              SAPA Swap confirmed on Solscan
+              {!swapState.confirmed && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {swapState.confirmed
+                ? "SAPA Swap confirmed on Solscan"
+                : "Submitted — confirming in background · View on Solscan"}
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
           )}

@@ -6,6 +6,7 @@ import {
   ensureMerchantUsdcDestination,
   type JupiterQuoteResponse,
 } from "@/lib/server/jupiter";
+import { checkRateLimit, rateLimitResponse } from "@/lib/server/rate-limit";
 import {
   USDC_MINT,
   WSOL_MINT,
@@ -30,6 +31,11 @@ const JupiterSwapSchema = z.object({
 const BuildBodySchema = z.discriminatedUnion("mode", [DirectUsdcSchema, JupiterSwapSchema]);
 
 export async function POST(req: Request) {
+  const rl = await checkRateLimit(req, "swap_build", 20, 60);
+  if (!rl.allowed) {
+    return rateLimitResponse(rl.retryAfterSec);
+  }
+
   let body: unknown;
   try {
     body = await req.json();

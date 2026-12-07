@@ -4,8 +4,15 @@ import { useCallback, useEffect, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { ArrowDownUp, ExternalLink, Loader2, X } from "lucide-react";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
+import {
+  SlippageControl,
+  readSavedSlippageBps,
+} from "@/components/swap/SlippageControl";
 import { USDC_MINT, WSOL_MINT, evaluateSwapBalance } from "@/lib/balance-check";
-import { signAndSendBase64Transaction } from "@/lib/client-solana";
+import {
+  pollSignatureStatusOnce,
+  signAndSendBase64Transaction,
+} from "@/lib/client-solana";
 import { formatFiat } from "@/lib/currencies";
 import type { MultiFiatRates, WalletHolding, WalletSummaryResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -50,7 +57,7 @@ function AssetTradeDialogInner({
   onSuccess: () => void;
 }) {
   const { connection } = useConnection();
-  const { publicKey, connected, sendTransaction, signTransaction } = useWallet();
+  const { publicKey, connected, wallet, sendTransaction, signTransaction } = useWallet();
   const { currency } = useCurrency();
 
   const [fetchedHoldings, setFetchedHoldings] = useState<{
@@ -121,6 +128,7 @@ function AssetTradeDialogInner({
       : null
   );
 
+  const [slippageBps, setSlippageBps] = useState<number>(() => readSavedSlippageBps());
   const [quote, setQuote] = useState<SwapQuotePayload | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -128,10 +136,16 @@ function AssetTradeDialogInner({
   const [preparedTx, setPreparedTx] = useState<{
     transactionBase64: string;
     lastValidBlockHeight?: number;
+    inputAmount: number;
+    outputAmount: number;
+    inputUsd: number | null;
     outHuman: number | null;
     createdAt: number;
   } | null>(null);
-  const [txSig, setTxSig] = useState<string | null>(null);
+  const [txState, setTxState] = useState<{
+    signature: string;
+    confirmed: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -142,6 +156,47 @@ function AssetTradeDialogInner({
     }, 45_000);
     return () => clearTimeout(timer);
   }, [preparedTx]);
+
+  useEffect(() => {
+    if (!txState || txState.confirmed) return;
+    let cancelled = false;
+    let ticks = 0;
+    const id = setInterval(() => {
+      ticks += 1;
+      if (ticks > 30) {
+        clearInterval(id);
+        return;
+      }
+      void pollSignatureStatusOnce(txState.signature)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.err) {
+            clearInterval(id);
+            setTxState(null);
+            setError(`Onchain execution failed: ${res.err}`);
+            void fetch("/api/swaps", {
+              method: "PATCH",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ signature: txState.signature }),
+            }).catch(() => {});
+          } else if (res.confirmed) {
+            clearInterval(id);
+            setTxState({ signature: txState.signature, confirmed: true });
+            void fetch("/api/swaps", {
+              method: "PATCH",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ signature: txState.signature }),
+            }).catch(() => {});
+            onSuccess();
+          }
+        })
+        .catch(() => {});
+    }, 4_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [onSuccess, txState]);
 
   const railDecimals = railMint === WSOL_MINT ? 9 : 6;
   const railSymbol = railMint === WSOL_MINT ? "SOL" : "USDC";
@@ -183,7 +238,7 @@ function AssetTradeDialogInner({
           outputMint,
           amountRaw,
           swapMode: "ExactIn",
-          slippageBps: 100,
+          slippageBps,
         }),
       });
       const json = (await res.json()) as SwapQuotePayload & { error?: string };
@@ -195,7 +250,7 @@ function AssetTradeDialogInner({
     } finally {
       setQuoting(false);
     }
-  }, [asset.mint, canSell, computeAmountRaw, railMint, side]);
+  }, [asset.mint, canSell, computeAmountRaw, railMint, side, slippageBps]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -228,7 +283,7 @@ function AssetTradeDialogInner({
     setPreparing(true);
     setPreparedTx(null);
     setError(null);
-    setTxSig(null);
+    setTxState(null);
     try {
       const inputMint = side === "buy" ? railMint : asset.mint;
       const outputMint = side === "buy" ? asset.mint : railMint;
@@ -240,7 +295,7 @@ function AssetTradeDialogInner({
           outputMint,
           amountRaw: freshAmountRaw,
           swapMode: "ExactIn",
-          slippageBps: 100,
+          slippageBps,
         }),
       });
       const freshQuoteJson = (await freshQuoteRes.json()) as SwapQuotePayload & {
@@ -269,13 +324,24 @@ function AssetTradeDialogInner({
         throw new Error(buildJson.error || "Could not build transaction.");
       }
 
+      const freshInDecimals = side === "buy" ? railDecimals : assetDecimals;
       const freshOutDecimals = side === "buy" ? assetDecimals : railDecimals;
+      const freshInHuman = Number(freshQuoteJson.quote.inAmount) / 10 ** freshInDecimals;
       const freshOutHuman =
         Number(freshQuoteJson.quote.outAmount) / 10 ** freshOutDecimals;
+      const approxUsd =
+        side === "buy"
+          ? railMint === WSOL_MINT
+            ? freshInHuman * (rates?.solUsd ?? 0)
+            : freshInHuman * (rates?.usdcUsd ?? 1)
+          : freshInHuman * (asset.priceUsd ?? effectiveHeld?.priceUsd ?? 0);
 
       setPreparedTx({
         transactionBase64: buildJson.transactionBase64,
         lastValidBlockHeight: buildJson.lastValidBlockHeight,
+        inputAmount: Number.isFinite(freshInHuman) ? freshInHuman : numAmount,
+        outputAmount: Number.isFinite(freshOutHuman) ? freshOutHuman : 0,
+        inputUsd: approxUsd > 0 && Number.isFinite(approxUsd) ? approxUsd : null,
         outHuman: Number.isFinite(freshOutHuman) ? freshOutHuman : null,
         createdAt: Date.now(),
       });
@@ -286,31 +352,75 @@ function AssetTradeDialogInner({
     }
   };
 
+  const persistReceipt = useCallback(
+    (
+      signature: string,
+      status: "PENDING" | "CONFIRMED",
+      txPayload: NonNullable<typeof preparedTx>
+    ) => {
+      if (!walletAddr) return;
+      const inputMint = side === "buy" ? railMint : asset.mint;
+      const outputMint = side === "buy" ? asset.mint : railMint;
+      const inputSymbol = side === "buy" ? railSymbol : asset.symbol;
+      const outputSymbol = side === "buy" ? asset.symbol : railSymbol;
+
+      void fetch("/api/swaps", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          signature,
+          walletAddress: walletAddr,
+          side,
+          source: "markets",
+          inputMint,
+          outputMint,
+          inputSymbol,
+          outputSymbol,
+          inputAmount: txPayload.inputAmount,
+          outputAmount: txPayload.outputAmount,
+          inputUsd: txPayload.inputUsd,
+          slippageBps,
+          status,
+        }),
+      }).catch(() => {});
+    },
+    [asset.mint, asset.symbol, railMint, railSymbol, side, slippageBps, walletAddr]
+  );
+
   const handleApproveInWallet = async () => {
     if (!connected || !publicKey || !preparedTx) return;
     const txPayload = preparedTx;
     setSubmitting(true);
     setError(null);
-    setTxSig(null);
+    setTxState(null);
     try {
-      const sig = await signAndSendBase64Transaction({
+      const result = await signAndSendBase64Transaction({
         transactionBase64: txPayload.transactionBase64,
         connection,
         sendTransaction,
         signTransaction,
         lastValidBlockHeight: txPayload.lastValidBlockHeight,
+        walletName: wallet?.adapter.name ?? null,
+        walletAddress: walletAddr,
+        onSubmitted: (sig) => {
+          setTxState({ signature: sig, confirmed: false });
+          persistReceipt(sig, "PENDING", txPayload);
+        },
       });
       setPreparedTx(null);
-      setTxSig(sig);
-      if (holdings === undefined && walletAddr) {
-        fetch(`/api/wallet/${encodeURIComponent(walletAddr)}`, { cache: "no-store" })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((w: WalletSummaryResponse | null) => {
-            if (w?.holdings) setFetchedHoldings({ wallet: walletAddr, items: w.holdings });
-          })
-          .catch(() => {});
+      setTxState({ signature: result.signature, confirmed: result.confirmed });
+      if (result.confirmed) {
+        persistReceipt(result.signature, "CONFIRMED", txPayload);
+        if (holdings === undefined && walletAddr) {
+          fetch(`/api/wallet/${encodeURIComponent(walletAddr)}`, { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((w: WalletSummaryResponse | null) => {
+              if (w?.holdings) setFetchedHoldings({ wallet: walletAddr, items: w.holdings });
+            })
+            .catch(() => {});
+        }
+        onSuccess();
       }
-      onSuccess();
     } catch (err) {
       setPreparedTx(null);
       setError(err instanceof Error ? err.message : "Transaction failed.");
@@ -325,7 +435,7 @@ function AssetTradeDialogInner({
     setPreparedTx(null);
     setQuote(null);
     setError(null);
-    setTxSig(null);
+    setTxState(null);
     if (nextSide === "buy") {
       setSellMaxRaw(null);
       setAmount(railMint === WSOL_MINT ? "0.25" : "25");
@@ -631,14 +741,38 @@ function AssetTradeDialogInner({
               )}
             </div>
 
-            {quote && (
-              <div className="mt-2 flex items-center justify-between border-t border-[#E5DEC9]/70 pt-2 text-[11px] text-[#655F56]">
-                <span>Price impact</span>
-                <span className="font-mono-num font-bold text-[#181613]">
-                  {Number(quote.quote.priceImpactPct || 0).toFixed(2)}%
+            <div className="mt-2 space-y-1.5 border-t border-[#E5DEC9]/70 pt-2.5 text-[11px] text-[#655F56]">
+              <SlippageControl
+                valueBps={slippageBps}
+                onChangeBps={(next) => {
+                  setPreparedTx(null);
+                  setSlippageBps(next);
+                }}
+                disabled={preparing || submitting}
+              />
+              {quote && (
+                <div className="flex items-center justify-between">
+                  <span>Price impact</span>
+                  <span className="font-mono-num font-bold text-[#181613]">
+                    {Number(quote.quote.priceImpactPct || 0).toFixed(2)}%
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between">
+                <span>Est. network + priority fee</span>
+                <span className="font-mono-num font-semibold text-[#181613]">
+                  ~0.0005 SOL (max 0.001)
                 </span>
               </div>
-            )}
+              {side === "buy" && !effectiveHeld && (
+                <div className="flex items-center justify-between">
+                  <span>New token account rent</span>
+                  <span className="font-mono-num font-semibold text-[#181613]">
+                    ~0.0021 SOL (one-time)
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
 
           {connected && balancesReady && numAmount > 0 && !balanceCheck.sufficient && balanceCheck.reason && (
@@ -659,14 +793,22 @@ function AssetTradeDialogInner({
             </p>
           )}
 
-          {txSig && (
+          {txState && (
             <a
-              href={`https://solscan.io/tx/${txSig}`}
+              href={`https://solscan.io/tx/${txState.signature}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-center gap-1.5 rounded-2xl bg-[#E3F1E9] px-4 py-3 text-xs font-bold text-[#156141]"
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-2xl px-4 py-3 text-xs font-bold",
+                txState.confirmed
+                  ? "bg-[#E3F1E9] text-[#156141]"
+                  : "bg-[#F8ECD6] text-[#9A5B13]"
+              )}
             >
-              Confirmed on Solscan
+              {!txState.confirmed && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {txState.confirmed
+                ? "Confirmed on Solscan"
+                : "Submitted — confirming in background · View on Solscan"}
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
           )}

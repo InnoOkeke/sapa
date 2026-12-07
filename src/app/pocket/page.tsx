@@ -19,7 +19,12 @@ import { AppShell } from "@/components/layout/AppShell";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
 import { readClientCache, writeClientCache } from "@/lib/client-cache";
 import { formatFiat } from "@/lib/currencies";
-import type { MultiFiatRates, NewsArticle, WalletSummaryResponse } from "@/lib/types";
+import type {
+  MultiFiatRates,
+  NewsArticle,
+  SwapReceiptItem,
+  WalletSummaryResponse,
+} from "@/lib/types";
 import { cn, formatCompactAge, shortenAddress } from "@/lib/utils";
 
 type HoldingFilter = "all" | "stock" | "crypto";
@@ -33,6 +38,8 @@ export default function PocketPage() {
     readClientCache<MultiFiatRates>("rates")
   );
   const [summary, setSummary] = useState<WalletSummaryResponse | null>(null);
+  const [swaps, setSwaps] = useState<SwapReceiptItem[]>([]);
+  const [verifyingSig, setVerifyingSig] = useState<string | null>(null);
   const [news, setNews] = useState<NewsArticle[]>(
     () => readClientCache<NewsArticle[]>("pocket:news") || []
   );
@@ -46,10 +53,14 @@ export default function PocketPage() {
     setLoading(true);
     setError(null);
     try {
-      const [ratesRes, walletRes] = await Promise.all([
+      const [ratesRes, walletRes, swapsRes] = await Promise.all([
         fetch("/api/rates", { cache: "no-store" }),
         targetAddress
           ? fetch(`/api/wallet/${encodeURIComponent(targetAddress)}`, { cache: "no-store" })
+          : Promise.resolve(null),
+        targetAddress
+          ? fetch(`/api/swaps?wallet=${encodeURIComponent(targetAddress)}`, { cache: "no-store" })
+              .catch(() => null)
           : Promise.resolve(null),
       ]);
 
@@ -68,6 +79,13 @@ export default function PocketPage() {
         setSummary(walletJson);
       } else {
         setSummary(null);
+      }
+
+      if (swapsRes && swapsRes.ok) {
+        const swapsJson = (await swapsRes.json()) as { swaps?: SwapReceiptItem[] };
+        setSwaps(swapsJson.swaps || []);
+      } else if (!targetAddress) {
+        setSwaps([]);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load pocket data.");
@@ -107,6 +125,31 @@ export default function PocketPage() {
       cancelled = true;
     };
   }, []);
+
+  const handleVerifySwap = async (signature: string) => {
+    setVerifyingSig(signature);
+    try {
+      const res = await fetch("/api/swaps", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ signature }),
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        signature?: string;
+        status?: "PENDING" | "CONFIRMED" | "FAILED";
+      };
+      if (json.status) {
+        setSwaps((prev) =>
+          prev.map((row) =>
+            row.signature === signature ? { ...row, status: json.status! } : row
+          )
+        );
+      }
+    } finally {
+      setVerifyingSig(null);
+    }
+  };
 
   const fx = rates?.usdToFiat[currency] ?? 1;
   const toFiat = (usd: number) => formatFiat(usd * fx, currency);
@@ -477,6 +520,83 @@ export default function PocketPage() {
                         {toFiat(summary.pnl.unrealizedUsd)}
                       </p>
                     </div>
+                  </div>
+                </section>
+              )}
+
+              {swaps.length > 0 && (
+                <section className="sapa-card-soft space-y-3 p-5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-base font-bold text-[#181613]">
+                      SAPA Swap Receipts
+                    </h2>
+                    <span className="font-mono-num rounded-full bg-[#EAE2D3] px-2.5 py-0.5 text-[11px] font-semibold text-[#181613]">
+                      {swaps.length} saved
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {swaps.slice(0, 6).map((s) => (
+                      <div
+                        key={s.signature}
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-[#E5DEC9] bg-[#F4EFE6]/70 px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-mono-num truncate font-semibold text-[#181613]">
+                              {s.inputAmount.toLocaleString("en-US", {
+                                maximumFractionDigits: 4,
+                              })}{" "}
+                              {s.inputSymbol} →{" "}
+                              {s.outputAmount.toLocaleString("en-US", {
+                                maximumFractionDigits: 4,
+                              })}{" "}
+                              {s.outputSymbol}
+                            </p>
+                            <span
+                              className={cn(
+                                "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase",
+                                s.status === "CONFIRMED"
+                                  ? "bg-[#E3F1E9] text-[#156141]"
+                                  : s.status === "FAILED"
+                                  ? "bg-[#F7E2E0] text-[#A62626]"
+                                  : "bg-[#F8ECD6] text-[#9A5B13]"
+                              )}
+                            >
+                              {s.status === "CONFIRMED"
+                                ? "Confirmed"
+                                : s.status === "FAILED"
+                                ? "Failed"
+                                : "Pending"}
+                            </span>
+                          </div>
+                          <p className="font-mono-num mt-0.5 text-[11px] text-[#655F56]">
+                            {new Date(s.createdAt).toLocaleDateString()} · Slippage{" "}
+                            {(s.slippageBps / 100).toFixed(1)}%
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {s.status === "PENDING" && (
+                            <button
+                              type="button"
+                              onClick={() => void handleVerifySwap(s.signature)}
+                              disabled={verifyingSig === s.signature}
+                              className="cursor-pointer rounded-full border border-[#E5DEC9] bg-[#FBF9F4] px-2.5 py-1 text-[11px] font-bold text-[#1B4332] hover:border-[#1B4332] disabled:opacity-50"
+                            >
+                              {verifyingSig === s.signature ? "..." : "Verify"}
+                            </button>
+                          )}
+                          <a
+                            href={`https://solscan.io/tx/${s.signature}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label="View swap receipt on Solscan"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#E5DEC9] bg-[#FBF9F4] text-[#655F56] hover:text-[#1B4332]"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </section>
               )}

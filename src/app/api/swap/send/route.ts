@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { Connection } from "@solana/web3.js";
 import { z } from "zod";
+import { checkRateLimit, rateLimitResponse } from "@/lib/server/rate-limit";
 import { getSolanaConnection } from "@/lib/server/solana";
 
 const FALLBACK_RPC_URL = "https://solana-rpc.publicnode.com";
@@ -31,6 +32,11 @@ function isOnchainOrSimulationError(err: unknown): boolean {
 }
 
 export async function POST(req: Request) {
+  const rl = await checkRateLimit(req, "swap_send", 20, 60);
+  if (!rl.allowed) {
+    return rateLimitResponse(rl.retryAfterSec);
+  }
+
   let body: unknown;
   try {
     body = await req.json();

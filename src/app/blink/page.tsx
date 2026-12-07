@@ -61,7 +61,7 @@ function resolveSafeActionPath(rawAction: string): { path: string; rawUrl: strin
 function BlinkViewerInner() {
   const searchParams = useSearchParams();
   const { connection } = useConnection();
-  const { publicKey, connected, sendTransaction, signTransaction } = useWallet();
+  const { publicKey, connected, wallet, sendTransaction, signTransaction } = useWallet();
 
   const rawActionParam = searchParams.get("action") || "";
   const resolved = useMemo(() => {
@@ -150,15 +150,17 @@ function BlinkViewerInner() {
         throw new Error(postJson.message || "Could not build Blink transaction.");
       }
 
-      const sig = await signAndSendBase64Transaction({
+      const { signature: sig, confirmed } = await signAndSendBase64Transaction({
         transactionBase64: postJson.transaction,
         connection,
         sendTransaction,
         signTransaction,
+        walletName: wallet?.adapter.name ?? null,
+        walletAddress: publicKey.toBase58(),
       });
 
       const payMatch = resolved.path.match(/^\/api\/actions\/pay\/([^/?#]+)/);
-      if (payMatch?.[1]) {
+      if (payMatch?.[1] && confirmed) {
         const isSol = safeTarget.path.includes("token=sol");
         await fetch(`/api/invoices/${encodeURIComponent(payMatch[1])}/confirm`, {
           method: "POST",
@@ -177,7 +179,12 @@ function BlinkViewerInner() {
       }
 
       setTxSig(sig);
-      setTxMessage(postJson.message || "Transaction confirmed on Solana Mainnet.");
+      setTxMessage(
+        confirmed
+          ? postJson.message || "Transaction confirmed on Solana Mainnet."
+          : postJson.message ||
+              "Transaction submitted — check Solscan if confirmation is still finalizing."
+      );
     } catch (err) {
       setTxError(err instanceof Error ? err.message : "Blink execution failed.");
     } finally {

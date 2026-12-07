@@ -40,6 +40,23 @@ export interface WalletTradeItem {
   volumeUsd: number;
 }
 
+export interface SwapReceiptItem {
+  signature: string;
+  walletAddress: string;
+  side: "buy" | "sell" | "swap";
+  source: "markets" | "shield" | "pay";
+  inputMint: string;
+  outputMint: string;
+  inputSymbol: string;
+  outputSymbol: string;
+  inputAmount: number;
+  outputAmount: number;
+  inputUsd: number | null;
+  slippageBps: number;
+  status: "PENDING" | "CONFIRMED" | "FAILED";
+  createdAt: string;
+}
+
 export interface WalletSummaryResponse {
   walletAddress: string;
   updatedAt: string;

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getTokensMultiMetadata, type TokenMultiMeta } from "@/lib/server/coingecko";
 import { getJupiterQuote } from "@/lib/server/jupiter";
+import { checkRateLimit, rateLimitResponse } from "@/lib/server/rate-limit";
 import { USDC_MINT, WSOL_MINT, isValidSolanaAddress } from "@/lib/server/solana";
 
 const QuoteSchema = z.object({
@@ -13,6 +14,11 @@ const QuoteSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const rl = await checkRateLimit(req, "swap_quote", 45, 60);
+  if (!rl.allowed) {
+    return rateLimitResponse(rl.retryAfterSec);
+  }
+
   let body: unknown;
   try {
     body = await req.json();

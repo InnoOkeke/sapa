@@ -1,51 +1,9 @@
 import { Connection, Transaction, VersionedTransaction } from "@solana/web3.js";
 import type { WalletContextState } from "@solana/wallet-adapter-react";
+import { encodeBase58, normalizeSolanaSignature } from "@/lib/solana-sig";
+import { reportClientEvent } from "@/lib/telemetry";
 
-const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,96}$/;
-
-function encodeBase58(bytes: Uint8Array): string {
-  if (bytes.length === 0) return "";
-  const digits = [0];
-  for (let i = 0; i < bytes.length; i++) {
-    let carry = bytes[i];
-    for (let j = 0; j < digits.length; j++) {
-      const x = digits[j] * 256 + carry;
-      digits[j] = x % 58;
-      carry = Math.floor(x / 58);
-    }
-    while (carry > 0) {
-      digits.push(carry % 58);
-      carry = Math.floor(carry / 58);
-    }
-  }
-  let out = "";
-  for (let i = 0; i < bytes.length && bytes[i] === 0; i++) {
-    out += "1";
-  }
-  for (let i = digits.length - 1; i >= 0; i--) {
-    out += BASE58_ALPHABET[digits[i]];
-  }
-  return out;
-}
-
-function normalizeSolanaSignature(sig: string): string {
-  const clean = sig.trim();
-  if (BASE58_SIG_RE.test(clean)) return clean;
-  try {
-    const bin = atob(clean);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) {
-      bytes[i] = bin.charCodeAt(i);
-    }
-    if (bytes.length === 64) {
-      return encodeBase58(bytes);
-    }
-  } catch {
-    // Ignore decode failure and return original string
-  }
-  return clean;
-}
+export { encodeBase58, normalizeSolanaSignature };
 
 function uint8ArrayToBase64(bytes: Uint8Array): string {
   let bin = "";
@@ -81,25 +39,41 @@ function formatWalletSendError(err: unknown): string {
   return msg || "Transaction failed.";
 }
 
-async function waitForSignatureConfirmation(signature: string): Promise<void> {
-  const maxAttempts = 30;
+/**
+ * Check a transaction's confirmation status once over HTTPS.
+ */
+export async function pollSignatureStatusOnce(signature: string): Promise<{
+  confirmed: boolean;
+  err: string | null;
+}> {
+  const res = await fetch(
+    `/api/swap/status?signature=${encodeURIComponent(signature)}`,
+    { cache: "no-store" }
+  );
+  if (!res.ok) {
+    return { confirmed: false, err: null };
+  }
+  const json = (await res.json()) as {
+    confirmed?: boolean;
+    err?: string | null;
+  };
+  return {
+    confirmed: Boolean(json.confirmed),
+    err: json.err ?? null,
+  };
+}
+
+async function waitForSignatureConfirmation(signature: string): Promise<boolean> {
+  const maxAttempts = 20;
   for (let i = 0; i < maxAttempts; i++) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     try {
-      const res = await fetch(
-        `/api/swap/status?signature=${encodeURIComponent(signature)}`,
-        { cache: "no-store" }
-      );
-      if (!res.ok) continue;
-      const json = (await res.json()) as {
-        confirmed?: boolean;
-        err?: string | null;
-      };
-      if (json.err) {
-        throw new Error(`Onchain execution failed: ${json.err}`);
+      const status = await pollSignatureStatusOnce(signature);
+      if (status.err) {
+        throw new Error(`Onchain execution failed: ${status.err}`);
       }
-      if (json.confirmed) {
-        return;
+      if (status.confirmed) {
+        return true;
       }
     } catch (err) {
       if (err instanceof Error && err.message.startsWith("Onchain execution failed:")) {
@@ -107,17 +81,15 @@ async function waitForSignatureConfirmation(signature: string): Promise<void> {
       }
     }
   }
-
-  throw new Error(
-    `Transaction submitted (${signature}), but confirmation timed out after 45s. Check Solscan for final status.`
-  );
+  return false;
 }
 
 /**
  * Decode a base64-encoded legacy Transaction or VersionedTransaction, prompt the
  * connected Solana wallet to sign & send it on Mainnet (with signTransaction +
  * /api/swap/send fallback for mobile/Wallet Standard wallets whose sendTransaction
- * fails), normalize Base64/Base58 signatures, and wait via HTTPS polling.
+ * fails), normalize Base64/Base58 signatures, notify onSubmitted immediately, and
+ * poll over HTTPS for confirmation. Returns { signature, confirmed }.
  */
 export async function signAndSendBase64Transaction(params: {
   transactionBase64: string;
@@ -125,7 +97,10 @@ export async function signAndSendBase64Transaction(params: {
   sendTransaction: WalletContextState["sendTransaction"];
   signTransaction?: WalletContextState["signTransaction"];
   lastValidBlockHeight?: number;
-}): Promise<string> {
+  walletName?: string | null;
+  walletAddress?: string | null;
+  onSubmitted?: (signature: string) => void;
+}): Promise<{ signature: string; confirmed: boolean }> {
   const bytes = Uint8Array.from(atob(params.transactionBase64), (c) => c.charCodeAt(0));
 
   let tx: Transaction | VersionedTransaction;
@@ -165,14 +140,44 @@ export async function signAndSendBase64Transaction(params: {
         }
         rawSignature = sendJson.signature;
       } catch (fallbackErr) {
+        if (!isUserRejectionError(fallbackErr)) {
+          reportClientEvent({
+            kind: "swap_error",
+            code: fallbackErr instanceof Error ? fallbackErr.name : "send_fallback_error",
+            message: formatWalletSendError(fallbackErr),
+            walletName: params.walletName,
+            walletAddress: params.walletAddress,
+          });
+        }
         throw new Error(formatWalletSendError(fallbackErr));
       }
     } else {
+      if (!isUserRejectionError(sendErr)) {
+        reportClientEvent({
+          kind: "swap_error",
+          code: sendErr instanceof Error ? sendErr.name : "send_error",
+          message: formatWalletSendError(sendErr),
+          walletName: params.walletName,
+          walletAddress: params.walletAddress,
+        });
+      }
       throw new Error(formatWalletSendError(sendErr));
     }
   }
 
   const signature = normalizeSolanaSignature(rawSignature);
-  await waitForSignatureConfirmation(signature);
-  return signature;
+  params.onSubmitted?.(signature);
+
+  const confirmed = await waitForSignatureConfirmation(signature);
+  if (!confirmed) {
+    reportClientEvent({
+      kind: "confirm_timeout",
+      code: "confirm_poll_timeout",
+      message: `Confirmation still pending after 30s for ${signature}`,
+      walletName: params.walletName,
+      walletAddress: params.walletAddress,
+    });
+  }
+
+  return { signature, confirmed };
 }

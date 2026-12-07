@@ -18,7 +18,10 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { USDC_MINT, evaluateSwapBalance } from "@/lib/balance-check";
-import { signAndSendBase64Transaction } from "@/lib/client-solana";
+import {
+  pollSignatureStatusOnce,
+  signAndSendBase64Transaction,
+} from "@/lib/client-solana";
 import { formatFiat } from "@/lib/currencies";
 import type { InvoiceRecord, WalletHolding, WalletSummaryResponse } from "@/lib/types";
 import { cn, shortenAddress } from "@/lib/utils";
@@ -44,7 +47,7 @@ function InvoiceCheckoutInner({
 }) {
   const { id } = use(params);
   const { connection } = useConnection();
-  const { publicKey, connected, sendTransaction, signTransaction } = useWallet();
+  const { publicKey, connected, wallet, sendTransaction, signTransaction } = useWallet();
 
   const [invoice, setInvoice] = useState<InvoiceRecord | null>(null);
   const [holdings, setHoldings] = useState<WalletHolding[]>([]);
@@ -62,6 +65,13 @@ function InvoiceCheckoutInner({
     paidAmountToken: number;
     createdAt: number;
   } | null>(null);
+  const [pendingPayState, setPendingPayState] = useState<{
+    signature: string;
+    paidTokenMint: string;
+    paidTokenSymbol: string;
+    paidTokenAmount: number;
+  } | null>(null);
+  const [checkingPendingPay, setCheckingPendingPay] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -326,17 +336,30 @@ function InvoiceCheckoutInner({
     const txPayload = preparedPayTx;
     setPaying(true);
     setError(null);
+    setPendingPayState(null);
 
     try {
-      const signature = await signAndSendBase64Transaction({
+      const { signature, confirmed } = await signAndSendBase64Transaction({
         transactionBase64: txPayload.transactionBase64,
         connection,
         sendTransaction,
         signTransaction,
         lastValidBlockHeight: txPayload.lastValidBlockHeight,
+        walletName: wallet?.adapter.name ?? null,
+        walletAddress: publicKey.toBase58(),
       });
 
       setPreparedPayTx(null);
+      if (!confirmed) {
+        setPendingPayState({
+          signature,
+          paidTokenMint: selectedHolding.mint,
+          paidTokenSymbol: selectedHolding.symbol,
+          paidTokenAmount: Number(txPayload.paidAmountToken.toFixed(6)),
+        });
+        return;
+      }
+
       const confirmRes = await fetch(`/api/invoices/${encodeURIComponent(invoice.id)}/confirm`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -361,6 +384,47 @@ function InvoiceCheckoutInner({
       setError(err instanceof Error ? err.message : "Payment failed.");
     } finally {
       setPaying(false);
+    }
+  };
+
+  const handleCheckPendingPay = async () => {
+    if (!invoice || !publicKey || !pendingPayState) return;
+    setCheckingPendingPay(true);
+    setError(null);
+    try {
+      const status = await pollSignatureStatusOnce(pendingPayState.signature);
+      if (status.err) {
+        setPendingPayState(null);
+        throw new Error(`Onchain execution failed: ${status.err}`);
+      }
+      if (!status.confirmed) {
+        setError("Still awaiting Solana finality. Tap Check Confirmation again in a few seconds.");
+        return;
+      }
+      const confirmRes = await fetch(`/api/invoices/${encodeURIComponent(invoice.id)}/confirm`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          signature: pendingPayState.signature,
+          paidByWallet: publicKey.toBase58(),
+          paidTokenMint: pendingPayState.paidTokenMint,
+          paidTokenSymbol: pendingPayState.paidTokenSymbol,
+          paidTokenAmount: pendingPayState.paidTokenAmount,
+        }),
+      });
+      const confirmJson = (await confirmRes.json()) as {
+        invoice?: InvoiceRecord;
+        error?: string;
+      };
+      if (!confirmRes.ok || !confirmJson.invoice) {
+        throw new Error(confirmJson.error || "Payment confirmed onchain, but invoice update failed.");
+      }
+      setPendingPayState(null);
+      setInvoice(confirmJson.invoice);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not check confirmation.");
+    } finally {
+      setCheckingPendingPay(false);
     }
   };
 
@@ -660,6 +724,31 @@ function InvoiceCheckoutInner({
                 {error && (
                   <div className="rounded-2xl bg-[#F7E2E0] p-3 text-xs text-[#A62626]">
                     {error}
+                  </div>
+                )}
+
+                {pendingPayState && (
+                  <div className="space-y-2.5 rounded-2xl border border-[#9A5B13]/30 bg-[#F8ECD6] p-3.5 text-xs text-[#9A5B13]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold">Transaction submitted — awaiting finality</span>
+                      <a
+                        href={`https://solscan.io/tx/${pendingPayState.signature}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-bold underline"
+                      >
+                        Solscan
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCheckPendingPay()}
+                      disabled={checkingPendingPay}
+                      className="sapa-btn-secondary w-full bg-[#FBF9F4] py-2 text-xs text-[#181613] disabled:opacity-50"
+                    >
+                      {checkingPendingPay ? "Checking..." : "Check Confirmation"}
+                    </button>
                   </div>
                 )}
 

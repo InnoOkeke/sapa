@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef } from "react";
-import { WalletReadyState, type WalletName } from "@solana/wallet-adapter-base";
+import { WalletReadyState, type Adapter, type WalletError, type WalletName } from "@solana/wallet-adapter-base";
 import { ConnectionProvider, WalletProvider, useWallet } from "@solana/wallet-adapter-react";
 import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
 import { PhantomWalletAdapter, SolflareWalletAdapter } from "@solana/wallet-adapter-wallets";
@@ -12,6 +12,7 @@ import {
   createDefaultAuthorizationResultCache,
   createDefaultWalletNotFoundHandler,
 } from "@solana-mobile/wallet-adapter-mobile";
+import { reportClientEvent } from "@/lib/telemetry";
 
 import "@solana/wallet-adapter-react-ui/styles.css";
 
@@ -142,9 +143,18 @@ export function SolanaWalletProvider({ children }: { children: React.ReactNode }
     return list;
   }, []);
 
-  const onError = useCallback((error: Error) => {
+  const onError = useCallback((error: WalletError, adapter?: Adapter) => {
     if (process.env.NODE_ENV !== "production") {
       console.warn("Solana wallet adapter error:", error.message);
+    }
+    if (!/User rejected|rejected|cancelled|declined|4001/i.test(error.message || "")) {
+      reportClientEvent({
+        kind: "wallet_error",
+        code: error.name || "WalletError",
+        message: error.message || error.name || "Unknown wallet adapter error",
+        walletName: adapter?.name ?? null,
+        walletAddress: adapter?.publicKey?.toBase58() ?? null,
+      });
     }
   }, []);
 

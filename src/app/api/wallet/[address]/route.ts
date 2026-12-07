@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { getDb } from "@/db";
+import { portfolioSnapshots } from "@/db/schema";
+import { cachedFetch } from "@/lib/server/cache";
 import {
   getLiveSolanaCommodities,
   getLiveSolanaTokenizedStocks,
@@ -215,6 +218,22 @@ export async function GET(
         biggestHoldingSymbol: biggest?.symbol || null,
       },
     };
+
+    try {
+      await cachedFetch(`snap:${address}`, 3600, async () => {
+        const db = getDb();
+        await db.insert(portfolioSnapshots).values({
+          walletAddress: address,
+          totalUsd,
+          stocksUsd,
+          cryptoUsd,
+          stableUsd,
+        });
+        return true;
+      });
+    } catch {
+      // Never block live wallet summary if snapshot insert fails
+    }
 
     return NextResponse.json(payload);
   } catch (error) {
