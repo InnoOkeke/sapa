@@ -13,7 +13,7 @@ export function getSolanaConnection(): Connection {
   const rpcUrl =
     process.env.SOLANA_RPC_URL?.trim() ||
     process.env.NEXT_PUBLIC_SOLANA_RPC_URL?.trim() ||
-    "https://api.mainnet-beta.solana.com";
+    "https://solana-rpc.publicnode.com";
   return new Connection(rpcUrl, "confirmed");
 }
 

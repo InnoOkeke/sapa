@@ -10,7 +10,7 @@
   },
   "vars": {
     "NEXT_PUBLIC_APP_URL": "https://sapa.inno-okeke.workers.dev",
-    "NEXT_PUBLIC_SOLANA_RPC_URL": "https://api.mainnet-beta.solana.com"
+    "NEXT_PUBLIC_SOLANA_RPC_URL": "https://solana-rpc.publicnode.com"
   },
   "observability": {
     "enabled": true
