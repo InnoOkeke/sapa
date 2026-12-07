@@ -1,0 +1,6 @@
+<svg width="196" height="64" viewBox="0 0 196 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="4" y="8" width="48" height="48" rx="14" fill="#FBF9F4"/>
+  <path d="M35.5 21.5H24.25A5.25 5.25 0 0 0 24.25 32H31.75A5.25 5.25 0 0 1 31.75 42.5H20.5" stroke="#1B4332" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="64" y="43" fill="#FBF9F4" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif" font-size="34" font-weight="800" letter-spacing="-0.03em">sapa</text>
+  <circle cx="152" cy="39" r="3.5" fill="#F4C95D"/>
+</svg>
