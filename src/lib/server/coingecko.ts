@@ -1,11 +1,23 @@
 import { SUPPORTED_CURRENCIES, type FiatCurrencyCode } from "@/lib/currencies";
+import {
+  buildSolanaMoversList,
+  type MarketMoversResponse,
+  type MoverDuration,
+} from "@/lib/market-movers";
 import { filterCleanEnglishNews } from "@/lib/news-filter";
 import {
   parseHoldersChartPayload,
+  parseTokenWhaleTradesPayload,
   parseTopTradersPayload,
   type TokenOnchainIntelResponse,
 } from "@/lib/onchain-intel";
 import { parseWalletPnlPayload, type HoldingPnl } from "@/lib/portfolio-stats";
+import {
+  parseRwaDetailPayload,
+  resolveRwaIdFromList,
+  type RawRwaListItem,
+  type RwaProfile,
+} from "@/lib/rwa-enrichment";
 import { cachedFetch, cachedFetchWithMeta, type CacheStatus } from "@/lib/server/cache";
 import { simulateRoundTripSellability } from "@/lib/server/jupiter";
 import { attachAndRecordShieldHistory } from "@/lib/server/shield-history";
@@ -1488,7 +1500,7 @@ export async function getAssetFullDetailCached(
   mint: string,
   hintKind?: AssetKind
 ): Promise<{ data: AssetDetailResponse; cacheStatus: CacheStatus }> {
-  const key = `sapa:asset-detail:v3:${mint}:${hintKind || "auto"}`;
+  const key = `sapa:asset-detail:v4:${mint}:${hintKind || "auto"}`;
   const { value, cacheStatus } = await cachedFetchWithMeta<AssetDetailResponse>(
     key,
     180,
@@ -1870,6 +1882,37 @@ export async function getAssetFullDetailCached(
         }
       }
 
+      let rwaProfile: RwaProfile | null = null;
+      if (kind === "stock" || kind === "commodity") {
+        rwaProfile = await getRwaProfileForAssetCached({
+          referenceSymbol,
+          symbol,
+          name,
+          kind,
+        }).catch(() => null);
+      }
+
+      if (rwaProfile?.globalTokenizedMarketCapUsd) {
+        const mcDelta =
+          rwaProfile.marketCapChange24hPct !== null
+            ? ` (${rwaProfile.marketCapChange24hPct >= 0 ? "+" : ""}${rwaProfile.marketCapChange24hPct.toFixed(2)}% 24h)`
+            : "";
+        const volText =
+          rwaProfile.globalTokenizedVolume24hUsd !== null
+            ? ` with $${Math.round(rwaProfile.globalTokenizedVolume24hUsd).toLocaleString("en-US")} in 24h global volume`
+            : "";
+        analysisSignals.push({
+          label: "Global Tokenized Footprint",
+          status:
+            rwaProfile.marketCapChange24hPct !== null && rwaProfile.marketCapChange24hPct > 0
+              ? "good"
+              : "neutral",
+          detail: `${rwaProfile.name} carries $${Math.round(
+            rwaProfile.globalTokenizedMarketCapUsd
+          ).toLocaleString("en-US")} in tokenized market cap globally${mcDelta}${volText}.`,
+        });
+      }
+
       const rawWebsite =
         infoAttr?.websites?.[0] ||
         coinDetail?.links?.homepage?.find((h) => Boolean(h && h.trim())) ||
@@ -1969,6 +2012,7 @@ export async function getAssetFullDetailCached(
         shield,
         analysisHeadline,
         analysisSignals,
+        rwaProfile,
         assetNews,
         marketPulseNews,
         updatedAt: new Date().toISOString(),
@@ -2132,20 +2176,134 @@ export async function getAssetChartCached(
   return { data: value, cacheStatus };
 }
 
+async function getRwaListCached(): Promise<RawRwaListItem[]> {
+  return cachedFetch<RawRwaListItem[]>("sapa:rwas-list:v1", 43_200, async () => {
+    const raw = await rawCgFetch<RawRwaListItem[]>("/rwas/list");
+    return Array.isArray(raw) ? raw : [];
+  });
+}
+
+async function getRwaProfileForAssetCached(params: {
+  referenceSymbol?: string | null;
+  symbol: string;
+  name: string;
+  kind: "stock" | "commodity";
+}): Promise<RwaProfile | null> {
+  const list = await getRwaListCached();
+  const rwaId = resolveRwaIdFromList(list, params);
+  if (!rwaId) return null;
+
+  return cachedFetch<RwaProfile | null>(`sapa:rwa-detail:v1:${rwaId}`, 300, async () => {
+    const raw = await rawCgFetch<unknown>(
+      `/rwas/${encodeURIComponent(rwaId)}?tokenized_market_data=true`
+    );
+    return parseRwaDetailPayload(raw);
+  });
+}
+
+async function getSolanaMintMapByCoinIdCached(): Promise<Record<string, string>> {
+  return cachedFetch<Record<string, string>>("sapa:cg-solana-mint-map:v1", 21_600, async () => {
+    interface RawCoinListRow {
+      id?: string;
+      platforms?: Record<string, string | null | undefined>;
+    }
+    const raw = await rawCgFetch<RawCoinListRow[]>("/coins/list?include_platform=true");
+    const map: Record<string, string> = {};
+    if (!Array.isArray(raw)) return map;
+
+    for (const row of raw) {
+      const id = typeof row.id === "string" ? row.id.trim() : "";
+      const solMint = typeof row.platforms?.solana === "string" ? row.platforms.solana.trim() : "";
+      if (id && solMint.length >= 32) {
+        map[id] = solMint;
+      }
+    }
+    return map;
+  });
+}
+
 /**
- * Fetch CoinGecko Analyst-plan 30D holder growth chart & smart-money top traders for a Solana mint.
+ * Fetch CoinGecko Analyst-plan market-wide top gainers & losers filtered to Solana mints.
+ */
+export async function getSolanaMarketMoversCached(duration: MoverDuration): Promise<{
+  data: MarketMoversResponse;
+  cacheStatus: CacheStatus;
+}> {
+  const { value, cacheStatus } = await cachedFetchWithMeta<MarketMoversResponse>(
+    `sapa:market-movers:v1:${duration}`,
+    180,
+    async () => {
+      const [solanaMintByCoinId, primaryRaw] = await Promise.all([
+        getSolanaMintMapByCoinIdCached(),
+        rawCgFetch<unknown>(
+          `/coins/top_gainers_losers?vs_currency=usd&duration=${encodeURIComponent(
+            duration
+          )}&top_coins=1000`
+        ),
+      ]);
+
+      const initial = buildSolanaMoversList({
+        primaryRaw,
+        solanaMintByCoinId,
+        duration,
+        limit: 12,
+      });
+
+      let gainers = initial.gainers;
+      let losers = initial.losers;
+
+      if (gainers.length < 10 || losers.length < 10) {
+        const fallbackRaw = await rawCgFetch<unknown>(
+          `/coins/top_gainers_losers?vs_currency=usd&duration=${encodeURIComponent(
+            duration
+          )}&top_coins=all`
+        ).catch(() => null);
+
+        if (fallbackRaw) {
+          const merged = buildSolanaMoversList({
+            primaryRaw,
+            fallbackRaw,
+            solanaMintByCoinId,
+            duration,
+            minFallbackVolumeUsd: 50_000,
+            limit: 12,
+          });
+          gainers = merged.gainers;
+          losers = merged.losers;
+        }
+      }
+
+      return {
+        duration,
+        gainers,
+        losers,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+  );
+
+  return { data: value, cacheStatus };
+}
+
+/**
+ * Fetch CoinGecko Analyst-plan 30D holder growth chart, smart-money top traders,
+ * and live whale trades tape for a Solana mint.
  */
 export async function getTokenOnchainIntelCached(mint: string): Promise<{
   data: TokenOnchainIntelResponse;
   cacheStatus: CacheStatus;
 }> {
   const { value, cacheStatus } = await cachedFetchWithMeta<TokenOnchainIntelResponse>(
-    `sapa:onchain-intel:v1:${mint}`,
-    300,
+    `sapa:onchain-intel:v2:${mint}`,
+    120,
     async () => {
-      const [holdersRes, tradersRes] = await Promise.allSettled([
+      const [holdersRes, tradersRes, whaleRes] = await Promise.allSettled([
         cgFetch<unknown>(`/onchain/networks/solana/tokens/${mint}/holders_chart?days=30`, 300),
         cgFetch<unknown>(`/onchain/networks/solana/tokens/${mint}/top_traders?traders=10`, 300),
+        cgFetch<unknown>(
+          `/onchain/networks/solana/tokens/${mint}/trades?trade_volume_in_usd_greater_than=1000`,
+          120
+        ),
       ]);
 
       const holderGrowth =
@@ -2157,11 +2315,27 @@ export async function getTokenOnchainIntelCached(mint: string): Promise<{
           ? parseTopTradersPayload(tradersRes.value, 8)
           : parseTopTradersPayload(null, 8);
 
+      let whaleTrades =
+        whaleRes.status === "fulfilled"
+          ? parseTokenWhaleTradesPayload(whaleRes.value, mint, 1000, 10)
+          : parseTokenWhaleTradesPayload(null, mint, 1000, 10);
+
+      if (whaleTrades.trades.length === 0) {
+        const smallerRaw = await cgFetch<unknown>(
+          `/onchain/networks/solana/tokens/${mint}/trades?trade_volume_in_usd_greater_than=250`,
+          120
+        ).catch(() => null);
+        if (smallerRaw) {
+          whaleTrades = parseTokenWhaleTradesPayload(smallerRaw, mint, 250, 10);
+        }
+      }
+
       return {
         mint,
         updatedAt: new Date().toISOString(),
         holderGrowth,
         smartMoney,
+        whaleTrades,
       };
     }
   );

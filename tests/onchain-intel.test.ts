@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   parseHoldersChartPayload,
+  parseTokenWhaleTradesPayload,
   parseTopTradersPayload,
 } from "../src/lib/onchain-intel.ts";
 
@@ -98,4 +99,83 @@ test("parseTopTradersPayload parses string PnL, tracks active holdings, and hand
   assert.equal(activeSmartMoney.totalUnrealizedUsd, 45000.25);
   assert.equal(activeSmartMoney.activeHoldingCount, 1);
   assert.equal(activeSmartMoney.tone, "green");
+});
+
+test("parseTokenWhaleTradesPayload parses buys/sells, skips anomalous rows, and computes buy pressure", () => {
+  const mint = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
+
+  const empty = parseTokenWhaleTradesPayload({ data: [] }, mint, 1000);
+  assert.equal(empty.trades.length, 0);
+  assert.equal(empty.tone, "neutral");
+  assert.equal(empty.buySharePct, null);
+
+  const summary = parseTokenWhaleTradesPayload(
+    {
+      data: [
+        {
+          id: "t-old-sell",
+          attributes: {
+            pool_dex: "meteora",
+            block_timestamp: "2026-12-08T06:30:00Z",
+            tx_hash: "TxSell111",
+            tx_from_address: "MakerSell111",
+            kind: "sell",
+            from_token_address: mint,
+            to_token_address: "So11111111111111111111111111111111111111112",
+            from_token_amount: "5000",
+            to_token_amount: "16.5",
+            price_from_in_usd: "0.20",
+            volume_in_usd: "1000",
+            is_anomalous: false,
+          },
+        },
+        {
+          id: "t-anomalous",
+          attributes: {
+            pool_dex: "raydium",
+            block_timestamp: "2026-12-08T06:35:00Z",
+            tx_hash: "TxBad999",
+            tx_from_address: "BadMaker",
+            kind: "sell",
+            from_token_address: mint,
+            volume_in_usd: "999999",
+            is_anomalous: true,
+          },
+        },
+        {
+          id: "t-new-buy",
+          attributes: {
+            pool_dex: "orca",
+            block_timestamp: "2026-12-08T06:40:00Z",
+            tx_hash: "TxBuy222",
+            tx_from_address: "MakerBuy222",
+            kind: "buy",
+            from_token_address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            to_token_address: mint,
+            from_token_amount: "3000",
+            to_token_amount: "15000",
+            price_to_in_usd: "0.20",
+            volume_in_usd: "3000",
+            is_anomalous: false,
+          },
+        },
+      ],
+    },
+    mint,
+    1000,
+    5
+  );
+
+  assert.equal(summary.trades.length, 2);
+  assert.equal(summary.trades[0].txHash, "TxBuy222");
+  assert.equal(summary.trades[0].tokenAmount, 15000);
+  assert.equal(summary.trades[1].txHash, "TxSell111");
+  assert.equal(summary.trades[1].tokenAmount, 5000);
+  assert.equal(summary.buyCount, 1);
+  assert.equal(summary.sellCount, 1);
+  assert.equal(summary.buyVolumeUsd, 3000);
+  assert.equal(summary.sellVolumeUsd, 1000);
+  assert.equal(summary.buySharePct, 75);
+  assert.equal(summary.tone, "green");
+  assert.match(summary.headline, /net buying/i);
 });

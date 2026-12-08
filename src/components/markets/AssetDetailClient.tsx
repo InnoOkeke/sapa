@@ -34,6 +34,7 @@ import {
   AssetTradeModal,
   type TradeAssetTarget,
 } from "@/components/markets/AssetTradeModal";
+import { RwaProfileCard } from "@/components/markets/RwaProfileCard";
 import { StockPegCompareCard } from "@/components/markets/StockPegCompareCard";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
 import { ShieldGatedSapaSwap } from "@/components/swap/ShieldGatedSapaSwap";
@@ -93,7 +94,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
       : undefined;
 
   const [detail, setDetail] = useState<AssetDetailResponse | null>(() =>
-    readClientCache<AssetDetailResponse>(`asset:${mint}:${hintKind || "auto"}`)
+    readClientCache<AssetDetailResponse>(`asset:v2:${mint}:${hintKind || "auto"}`)
   );
   const [rates, setRates] = useState<MultiFiatRates | null>(() =>
     readClientCache<MultiFiatRates>("rates")
@@ -127,7 +128,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
 
   const loadDetailAndRates = useCallback(async () => {
     setDetailError(null);
-    if (!readClientCache(`asset:${mint}:${hintKind || "auto"}`)) {
+    if (!readClientCache(`asset:v2:${mint}:${hintKind || "auto"}`)) {
       setLoadingDetail(true);
     }
     try {
@@ -141,7 +142,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
         throw new Error(detailJson.error || "Could not load asset details.");
       }
       setDetail(detailJson);
-      writeClientCache(`asset:${mint}:${hintKind || "auto"}`, detailJson, 120_000);
+      writeClientCache(`asset:v2:${mint}:${hintKind || "auto"}`, detailJson, 120_000);
 
       if (ratesRes.ok) {
         const ratesJson = (await ratesRes.json()) as MultiFiatRates;
@@ -756,6 +757,16 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                           )}
                         </section>
                       )}
+
+                      {detail.rwaProfile &&
+                        (detail.kind === "stock" || detail.kind === "commodity") && (
+                          <RwaProfileCard
+                            rwa={detail.rwaProfile}
+                            issuer={detail.issuer}
+                            currency={currency}
+                            fx={fx}
+                          />
+                        )}
 
                       <section className="sapa-card space-y-4 p-5 sm:p-6">
                         <div className="flex items-center gap-2">

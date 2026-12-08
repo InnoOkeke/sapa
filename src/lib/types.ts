@@ -1,5 +1,6 @@
 import type { FiatCurrencyCode } from "@/lib/currencies";
 import type { HoldingPnl } from "@/lib/portfolio-stats";
+import type { RwaProfile } from "@/lib/rwa-enrichment";
 
 export type {
   AlertDirection,
@@ -8,11 +9,18 @@ export type {
   TelegramLinkSummary,
 } from "@/lib/alerts";
 export type {
+  MarketMoverItem,
+  MarketMoversResponse,
+  MoverDuration,
+} from "@/lib/market-movers";
+export type {
   HolderChartPoint,
   HolderGrowthSummary,
   SmartMoneySummary,
   TokenOnchainIntelResponse,
   TopTraderRow,
+  WhaleTradeRow,
+  WhaleTradesSummary,
 } from "@/lib/onchain-intel";
 export type {
   HoldingPnl,
@@ -20,6 +28,7 @@ export type {
   PortfolioHistoryRange,
   PortfolioHistoryResponse,
 } from "@/lib/portfolio-stats";
+export type { RwaProfile } from "@/lib/rwa-enrichment";
 
 export interface MultiFiatRates {
   updatedAt: string;
@@ -406,6 +415,7 @@ export interface AssetDetailResponse {
   shield: TokenShieldReport | null;
   analysisHeadline: string;
   analysisSignals: AnalysisSignal[];
+  rwaProfile?: RwaProfile | null;
   assetNews: NewsArticle[];
   marketPulseNews: NewsArticle[];
   updatedAt: string;

@@ -131,14 +131,12 @@ export function AssetAnalysisTab({
       )}
       </section>
 
-      {detail.kind === "token" && (
-        <OnchainIntelCards
-          mint={detail.mint}
-          symbol={detail.symbol}
-          currency={currency}
-          fx={fx}
-        />
-      )}
+      <OnchainIntelCards
+        mint={detail.mint}
+        symbol={detail.symbol}
+        currency={currency}
+        fx={fx}
+      />
     </div>
   );
 }

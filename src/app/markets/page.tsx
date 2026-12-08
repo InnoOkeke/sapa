@@ -8,6 +8,7 @@ import {
   AlertCircle,
   BadgeCheck,
   Clock,
+  Flame,
   Loader2,
   RefreshCw,
   Scale,
@@ -26,6 +27,7 @@ import {
   GlobalTokenSearchPanel,
   type GlobalSolanaSearchResult,
 } from "@/components/markets/GlobalTokenSearchPanel";
+import { MarketMoversPanel } from "@/components/markets/MarketMoversPanel";
 import { StockPegCompareTable } from "@/components/markets/StockPegCompareTable";
 import { WatchlistTabSection } from "@/components/markets/WatchlistTabSection";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
@@ -43,7 +45,9 @@ import {
 } from "@/lib/market-utils";
 import type {
   MarketCommodityItem,
+  MarketMoversResponse,
   MarketTokenItem,
+  MoverDuration,
   MultiFiatRates,
   TimeframeKey,
   TokenizedStockItem,
@@ -54,7 +58,7 @@ import type {
 import { cn, formatCompactAge } from "@/lib/utils";
 
 type MarketTab = "watchlist" | "tokens" | "stocks" | "commodities";
-type TokenMode = "trending" | "top_traded" | "new_pools" | "safe_gems";
+type TokenMode = "trending" | "top_traded" | "new_pools" | "safe_gems" | "movers";
 type StockClassFilter = "all" | "equity" | "etf";
 type CommodityIssuerFilter = "all" | "ondo" | "xstocks";
 
@@ -102,6 +106,10 @@ function MarketsInner() {
   const [searchQuery, setSearchQuery] = useState("");
   const [timeframe, setTimeframe] = useState<TimeframeKey>("h24");
   const [tokenMode, setTokenMode] = useState<TokenMode>("trending");
+  const [moverDuration, setMoverDuration] = useState<MoverDuration>("24h");
+  const [movers, setMovers] = useState<MarketMoversResponse | null>(() =>
+    readClientCache<MarketMoversResponse>("markets:movers:24h")
+  );
   const [tokenSort, setTokenSort] = useState<TokenSortKey>("default");
   const [minLiquidity, setMinLiquidity] = useState<TokenMinLiquidity>(0);
   const [verifiedOnly, setVerifiedOnly] = useState(false);
@@ -196,7 +204,7 @@ function MarketsInner() {
     };
   }, [walletAddress, refreshWalletState]);
 
-  const loadTokens = useCallback(async (mode: TokenMode, force = false) => {
+  const loadTokens = useCallback(async (mode: Exclude<TokenMode, "movers">, force = false) => {
     const cacheKey = `markets:tokens:${mode}`;
     if (!force) {
       const cached = readClientCache<MarketTokenItem[]>(cacheKey);
@@ -225,6 +233,36 @@ function MarketsInner() {
       writeClientCache(cacheKey, json.tokens, 90_000);
     } catch (err) {
       setTabError(err instanceof Error ? err.message : "Failed to load tokens.");
+    } finally {
+      setLoadingTab(false);
+    }
+  }, []);
+
+  const loadMovers = useCallback(async (duration: MoverDuration, force = false) => {
+    const cacheKey = `markets:movers:${duration}`;
+    if (!force) {
+      const cached = readClientCache<MarketMoversResponse>(cacheKey);
+      if (cached) {
+        setMovers(cached);
+        setTabError(null);
+        return;
+      }
+    }
+    setLoadingTab(true);
+    setTabError(null);
+    try {
+      const res = await fetch(`/api/markets/movers?duration=${duration}`, {
+        cache: force ? "no-store" : "default",
+      });
+      const json = (await res.json()) as MarketMoversResponse & { error?: string };
+      if (!res.ok || !json.gainers) {
+        throw new Error(json.error || "Could not load Solana market movers.");
+      }
+      setMovers(json);
+      setLastUpdatedAt(json.updatedAt || new Date().toISOString());
+      writeClientCache(cacheKey, json, 120_000);
+    } catch (err) {
+      setTabError(err instanceof Error ? err.message : "Failed to load market movers.");
     } finally {
       setLoadingTab(false);
     }
@@ -303,7 +341,11 @@ function MarketsInner() {
     Promise.resolve().then(() => {
       if (cancelled) return;
       if (activeTab === "tokens") {
-        void loadTokens(tokenMode);
+        if (tokenMode === "movers") {
+          void loadMovers(moverDuration);
+        } else {
+          void loadTokens(tokenMode);
+        }
       } else if (activeTab === "stocks") {
         void loadStocks();
       } else if (activeTab === "commodities") {
@@ -318,8 +360,10 @@ function MarketsInner() {
   }, [
     activeTab,
     tokenMode,
+    moverDuration,
     walletAddress,
     loadTokens,
+    loadMovers,
     loadStocks,
     loadCommodities,
     refreshWalletState,
@@ -329,12 +373,23 @@ function MarketsInner() {
     const id = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       if (tradeModal) return;
-      if (activeTab === "tokens") void loadTokens(tokenMode, true);
-      else if (activeTab === "stocks") void loadStocks(true);
+      if (activeTab === "tokens") {
+        if (tokenMode === "movers") void loadMovers(moverDuration, true);
+        else void loadTokens(tokenMode, true);
+      } else if (activeTab === "stocks") void loadStocks(true);
       else if (activeTab === "commodities") void loadCommodities(true);
     }, 120_000);
     return () => clearInterval(id);
-  }, [activeTab, loadCommodities, loadStocks, loadTokens, tokenMode, tradeModal]);
+  }, [
+    activeTab,
+    loadCommodities,
+    loadMovers,
+    loadStocks,
+    loadTokens,
+    moverDuration,
+    tokenMode,
+    tradeModal,
+  ]);
 
   const trimmedQuery = searchQuery.trim();
   const isMintSearch = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(trimmedQuery);
@@ -486,8 +541,10 @@ function MarketsInner() {
   );
 
   const handleRefresh = () => {
-    if (activeTab === "tokens") void loadTokens(tokenMode, true);
-    else if (activeTab === "stocks") void loadStocks(true);
+    if (activeTab === "tokens") {
+      if (tokenMode === "movers") void loadMovers(moverDuration, true);
+      else void loadTokens(tokenMode, true);
+    } else if (activeTab === "stocks") void loadStocks(true);
     else if (activeTab === "commodities") void loadCommodities(true);
     else if (walletAddress) void refreshWalletState(walletAddress);
   };
@@ -630,6 +687,7 @@ function MarketsInner() {
                     ["top_traded", "Top Traded"],
                     ["new_pools", "New Pools"],
                     ["safe_gems", "Safe Gems"],
+                    ["movers", "Movers"],
                   ] as const
                 ).map(([m, label]) => (
                   <button
@@ -645,11 +703,13 @@ function MarketsInner() {
                   >
                     {m === "new_pools" && <Sparkles className="h-3 w-3" />}
                     {m === "safe_gems" && <ShieldCheck className="h-3 w-3 text-[#156141]" />}
+                    {m === "movers" && <Flame className="h-3 w-3 text-[#C84B31]" />}
                     {label}
                   </button>
                 ))}
               </div>
 
+              {tokenMode !== "movers" && (
               <div className="inline-flex items-center gap-1 rounded-full border border-[#E5DEC9] bg-[#FBF9F4] p-1">
                 {TIMEFRAMES.map((tf) => (
                   <button
@@ -667,8 +727,10 @@ function MarketsInner() {
                   </button>
                 ))}
               </div>
+              )}
             </div>
 
+            {tokenMode !== "movers" && (
             <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="Sort tokens"
@@ -741,6 +803,7 @@ function MarketsInner() {
                 </button>
               )}
             </div>
+            )}
           </div>
         )}
 
@@ -914,7 +977,24 @@ function MarketsInner() {
         )}
 
         {/* TAB 1: TOKENS */}
-        {activeTab === "tokens" && (
+        {activeTab === "tokens" && tokenMode === "movers" && (
+          <MarketMoversPanel
+            duration={moverDuration}
+            onDurationChange={setMoverDuration}
+            movers={movers}
+            loading={loadingTab}
+            error={tabError}
+            searchQuery={searchQuery}
+            currency={currency}
+            fx={fx}
+            starredMints={starredMints}
+            togglingMint={togglingMint}
+            onToggleStar={toggleStar}
+            onBuy={(asset) => setTradeModal({ asset, side: "buy" })}
+          />
+        )}
+
+        {activeTab === "tokens" && tokenMode !== "movers" && (
           <section className="sapa-card overflow-hidden">
             {tokenMode === "new_pools" && (
               <div className="flex items-center gap-2 border-b border-[#E5DEC9] bg-[#F8ECD6]/75 px-3 py-2 text-[11px] font-semibold text-[#9A5B13] sm:px-5">

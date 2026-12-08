@@ -36,11 +36,38 @@ export interface SmartMoneySummary {
   tone: "green" | "amber" | "neutral";
 }
 
+export interface WhaleTradeRow {
+  id: string;
+  kind: "buy" | "sell";
+  volumeUsd: number;
+  tokenAmount: number | null;
+  priceUsd: number | null;
+  dex: string | null;
+  maker: string;
+  txHash: string;
+  timestamp: string;
+  txUrl: string;
+  makerUrl: string;
+}
+
+export interface WhaleTradesSummary {
+  trades: WhaleTradeRow[];
+  minUsdThreshold: number;
+  buyCount: number;
+  sellCount: number;
+  buyVolumeUsd: number;
+  sellVolumeUsd: number;
+  buySharePct: number | null;
+  headline: string;
+  tone: "green" | "red" | "neutral";
+}
+
 export interface TokenOnchainIntelResponse {
   mint: string;
   updatedAt: string;
   holderGrowth: HolderGrowthSummary;
   smartMoney: SmartMoneySummary;
+  whaleTrades: WhaleTradesSummary;
 }
 
 function toFiniteNum(value: unknown): number | null {
@@ -246,6 +273,154 @@ export function parseTopTradersPayload(
     totalRealizedUsd,
     totalUnrealizedUsd,
     activeHoldingCount,
+    headline,
+    tone,
+  };
+}
+
+/**
+ * Parses CoinGecko `/onchain/networks/solana/tokens/{mint}/trades` into
+ * normalized whale swaps and buy/sell pressure metrics.
+ */
+export function parseTokenWhaleTradesPayload(
+  raw: unknown,
+  mint: string,
+  minUsdThreshold: number,
+  limit = 10
+): WhaleTradesSummary {
+  const empty: WhaleTradesSummary = {
+    trades: [],
+    minUsdThreshold,
+    buyCount: 0,
+    sellCount: 0,
+    buyVolumeUsd: 0,
+    sellVolumeUsd: 0,
+    buySharePct: null,
+    headline: "No recent whale-sized swaps indexed for this token.",
+    tone: "neutral",
+  };
+
+  if (!raw || typeof raw !== "object") return empty;
+  const rawList = (raw as { data?: unknown }).data;
+  if (!Array.isArray(rawList)) return empty;
+
+  const parsed: Array<WhaleTradeRow & { tsMs: number }> = [];
+  let buyCount = 0;
+  let sellCount = 0;
+  let buyVolumeUsd = 0;
+  let sellVolumeUsd = 0;
+
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") continue;
+    const id = typeof (item as { id?: unknown }).id === "string" ? (item as { id: string }).id : "";
+    const attr = (item as { attributes?: unknown }).attributes;
+    if (!attr || typeof attr !== "object") continue;
+    const rec = attr as Record<string, unknown>;
+
+    if (rec.is_anomalous === true) continue;
+
+    const kindRaw = typeof rec.kind === "string" ? rec.kind.trim().toLowerCase() : "";
+    if (kindRaw !== "buy" && kindRaw !== "sell") continue;
+
+    const txHash = typeof rec.tx_hash === "string" ? rec.tx_hash.trim() : "";
+    if (!txHash) continue;
+
+    const volumeUsd = toFiniteNum(rec.volume_in_usd);
+    if (volumeUsd === null || volumeUsd <= 0) continue;
+
+    const fromAddress =
+      typeof rec.from_token_address === "string" ? rec.from_token_address.trim() : "";
+    const toAddress =
+      typeof rec.to_token_address === "string" ? rec.to_token_address.trim() : "";
+
+    let tokenAmount: number | null = null;
+    let priceUsd: number | null = null;
+    if (fromAddress === mint) {
+      tokenAmount = toFiniteNum(rec.from_token_amount);
+      priceUsd = toFiniteNum(rec.price_from_in_usd);
+    } else if (toAddress === mint) {
+      tokenAmount = toFiniteNum(rec.to_token_amount);
+      priceUsd = toFiniteNum(rec.price_to_in_usd);
+    }
+
+    const maker =
+      typeof rec.tx_from_address === "string" && rec.tx_from_address.trim()
+        ? rec.tx_from_address.trim()
+        : "";
+    const dex =
+      typeof rec.pool_dex === "string" && rec.pool_dex.trim()
+        ? rec.pool_dex.trim()
+        : null;
+
+    const rawTimestamp =
+      typeof rec.block_timestamp === "string" && rec.block_timestamp.trim()
+        ? rec.block_timestamp.trim()
+        : "";
+    const parsedMs = rawTimestamp ? Date.parse(rawTimestamp) : NaN;
+    const tsMs = Number.isFinite(parsedMs) ? parsedMs : 0;
+    const timestamp = Number.isFinite(parsedMs)
+      ? new Date(parsedMs).toISOString()
+      : new Date(0).toISOString();
+
+    if (kindRaw === "buy") {
+      buyCount++;
+      buyVolumeUsd += volumeUsd;
+    } else {
+      sellCount++;
+      sellVolumeUsd += volumeUsd;
+    }
+
+    parsed.push({
+      id: id || `${txHash}-${parsed.length}`,
+      kind: kindRaw,
+      volumeUsd,
+      tokenAmount,
+      priceUsd,
+      dex,
+      maker,
+      txHash,
+      timestamp,
+      txUrl: `https://solscan.io/tx/${txHash}`,
+      makerUrl: `https://solscan.io/account/${maker || txHash}`,
+      tsMs,
+    });
+  }
+
+  if (parsed.length === 0) return empty;
+
+  parsed.sort((a, b) => b.tsMs - a.tsMs);
+  const trades: WhaleTradeRow[] = parsed
+    .slice(0, Math.max(1, limit))
+    .map(({ tsMs: _ts, ...row }) => row);
+
+  const totalVolume = buyVolumeUsd + sellVolumeUsd;
+  const buySharePct = totalVolume > 0 ? (buyVolumeUsd / totalVolume) * 100 : null;
+  const totalCount = buyCount + sellCount;
+  const thresholdLabel = minUsdThreshold >= 1000 ? `$${Math.round(minUsdThreshold / 1000)}K+` : `$${minUsdThreshold}+`;
+
+  let tone: WhaleTradesSummary["tone"] = "neutral";
+  let headline = empty.headline;
+  if (buySharePct !== null) {
+    if (buySharePct >= 60) {
+      tone = "green";
+      headline = `Whales are net buying (${Math.round(buySharePct)}% buy volume across ${totalCount} ${thresholdLabel} trades).`;
+    } else if (buySharePct <= 40) {
+      tone = "red";
+      headline = `Whales are net selling (${Math.round(100 - buySharePct)}% sell volume across ${totalCount} ${thresholdLabel} trades).`;
+    } else {
+      tone = "neutral";
+      headline = `Whale flow is balanced (${Math.round(buySharePct)}% buy vs ${Math.round(100 - buySharePct)}% sell across ${totalCount} ${thresholdLabel} trades).`;
+    }
+  }
+
+  return {
+    trades,
+    minUsdThreshold,
+    buyCount,
+    sellCount,
+    buyVolumeUsd,
+    sellVolumeUsd,
+    buySharePct,
     headline,
     tone,
   };
