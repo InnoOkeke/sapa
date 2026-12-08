@@ -1,42 +1,53 @@
 # SAPA — Plain-English Solana Money for Global Freelancers
 
-**SAPA** is a mobile-first consumer fintech web app and Solana Blinks suite built for the **CoinGecko API × Superteam Long Tail Hackathon (Consumer Apps track)**.
+**SAPA** is a mobile-first consumer fintech web app, installable PWA, and Solana Blinks suite built for the **CoinGecko API × Superteam Long Tail Hackathon (Consumer Apps track)**.
 
-> **One-line pitch:** *Get paid in any Solana token via local-fiat invoices and Blinks, browse live Solana tokens, US stocks & commodities, buy verified RWAs directly, and verify new SPL tokens before swapping.*
+> **One-line pitch:** *Get paid in any Solana token via local-fiat invoices and Blinks, screen Safe Gems and Market Movers, buy verified US stocks & commodities directly, inspect 30D holder growth, smart-money traders, whale moves & community sentiment, and verify new SPL tokens before swapping.*
 
 ---
 
 ## Links
 
-- **Repository:** https://github.com/InnoOkeke/sapa
 - **Live App (Cloudflare Workers):** https://sapa.inno-okeke.workers.dev
+- **Repository:** https://github.com/InnoOkeke/sapa
+- **Telegram Price Alerts Bot:** [@SapaAlertBot](https://t.me/SapaAlertBot)
 - **Demo Video (<= 3 min):** _Add YouTube / Loom / X link before submission_
 
 ---
 
 ## What SAPA Combines
 
-Instead of forcing everyday freelancers to juggle five separate crypto dashboards, SAPA unifies four consumer workflows into one Warm-Beige app with zero mock or hardcoded data:
+Instead of forcing everyday freelancers to juggle five separate crypto dashboards, SAPA unifies five consumer workflows into one Warm-Beige mobile-first app with zero mock or hardcoded data:
 
-1. **Pocket, Daily Money Note & Live News (`/pocket`)**
-   - Connects directly to your **Solana Mainnet-Beta** wallet and displays live SOL, SPL, and Token-2022 balances priced in your local fiat currency (**NGN, USD, EUR, GBP, PHP, CAD, AUD, MYR**).
-   - Separates **Stocks & RWAs**, **Cash (Stablecoins)**, and **Crypto**.
-   - Generates a plain-English **Daily Money Note** from live 24h portfolio moves, top movers, CoinGecko Wallet PnL, and 24h onchain DEX trades, alongside a live **CoinGecko Market News** feed.
+1. **Pocket, Portfolio History, Daily Money Note & Clean English News (`/pocket`)**
+   - Connects directly to **Solana Mainnet-Beta** via a custom Warm-Beige **Wallet Picker** (Phantom, Solflare, and Mobile Wallet Adapter) and displays live SOL, SPL, and Token-2022 balances priced in your local fiat currency (**NGN, USD, EUR, GBP, PHP, CAD, AUD, MYR**).
+   - Separates **Stocks & RWAs**, **Cash (Stablecoins)**, and **Crypto**, with per-token unrealized PnL and cost basis.
+   - Plots interactive **24H / 7D / 30D Portfolio History** backed by Neon snapshots (`portfolio_snapshots`).
+   - Generates a shareable **Daily Money Note** (with **Privacy Mode** balance masking) from live 24h portfolio moves, CoinGecko Wallet PnL, and onchain DEX trades.
+   - Displays **Swap Receipts** with live onchain signature status polling (`PENDING` → `CONFIRMED`) and a clean English-only **CoinGecko Market News** feed (server-filtered to exclude Tree News and non-English wires).
 
-2. **Markets, Asset Details & Charts (`/markets` & `/markets/[mint]`)**
-   - **Watchlist (`★`):** Star or unstar any Solana token, tokenized stock, or commodity — persisted per wallet in **Neon Postgres** (`watchlist_items`).
-   - **Tokens (`Trending` / `Top Traded`):** Live Solana DEX pools across **24h / 6h / 1h / 5m** timeframes showing price, % change, volume, pool age, and liquidity.
-   - **Stocks (`All` / `Equities` / `ETFs`) & Commodities (`All` / `Ondo` / `xStocks`):** CoinGecko-verified tokenized US stocks, ETFs, and gold/silver/oil RWAs on Solana with **direct Buy** (no Shield gate) and automatic **Sell** buttons whenever you hold a balance, routed via **Jupiter Mainnet**.
-   - **Premium Asset Details (`/markets/[mint]`):** Scrubbable multi-timeframe OHLCV & line/candle charts (`1H / 24H / 7D / 30D / 90D`), live SAPA analysis signals & CoinGecko 5-pillar GT Score breakdown, asset descriptions & official links, asset-filtered news headlines, direct RWA trading & peg spread, or full **SAPA Shield** guard report + Swap for SPL tokens.
-   - **3-Layer Edge Caching:** Uses in-isolate RAM + **Cloudflare KV (`SAPA_CACHE`)** + browser `sessionStorage` SWR + `Cache-Control` headers to keep Market, Chart, and CoinGecko feeds instant without external Redis.
+2. **Markets, Safe Gems, Market Movers & Asset Details (`/markets` & `/markets/[mint]`)**
+   - **Watchlist + Price Alerts (`★`):** Star or unstar any Solana token, tokenized stock, or commodity (persisted per wallet in Neon Postgres `watchlist_items`) and manage Telegram target-price alerts directly alongside your Watchlist or from the global top-bar **Alerts Bell**.
+   - **Tokens:** Switch between **Trending**, **Top Traded**, **New Pools**, **Safe Gems** (CoinGecko Megafilter server screening: GT Score ≥ 75, Liquidity ≥ $50K, 24h Volume ≥ $25K), and **Movers** (`1H / 24H / 7D` market-wide Solana Top Gainers & Losers), plus global CoinGecko Solana search.
+   - **Stocks (`All` / `Equities` / `ETFs`) & Commodities (`All` / `Ondo` / `xStocks`):** CoinGecko-verified tokenized US stocks, ETFs, and gold/silver/oil RWAs on Solana with **US Market Hours** status, a **Stock-vs-Token Peg Comparison** table, and direct **Buy / Sell** routed via **Jupiter Mainnet** with zero Shield gate.
+   - **Rich Asset Details (`/markets/[mint]`):**
+     - **Charts:** Interactive `1H / 24H / 7D / 30D / 90D` line/candlestick charts powered by DEX OHLCV and CoinGecko market charts.
+     - **Overview:** Price stats, Real-World Peg check, issuer/description, and **Global RWA Footprint** (`GET /rwas/{id}?tokenized_market_data=true`) showing global tokenized market cap, 24h volume, and 1H–1Y performance for stocks & commodities.
+     - **Analysis:** Plain-English SAPA signals, 5-pillar CoinGecko GT Score breakdown, **30D Holder Growth Timeline**, **Smart Money Top Traders** (realized + unrealized PnL), and **Live Whale Moves** tape in local fiat (`$1K+` swaps with Buy vs. Sell pressure bar).
+     - **Social:** Replaces News on Solana tokens (and sits beside **News** on Stocks & Commodities) with CoinGecko **Community Sentiment** (Bullish % vs. Bearish %), **CoinGecko Watchlist Reach**, `gt_verified` metadata badge, official X/Telegram/Discord/Reddit/Farcaster/Zora channels, live `$SYMBOL` X search, whitepapers, GitHub repos, and explorers.
 
-3. **SAPA Swap — Shield-Gated Swaps (`/guard`)**
-   - Built for newly listed and long-tail SPL tokens: paste any Solana mint or search pools by name/symbol to run a live **SAPA Shield** audit (**SAFE / CAUTION / AVOID**) across mint authority, freeze authority, top-10 holder concentration, pool liquidity, pool age, and recent DEX buy/sell flow before unlocking **SAPA Swap** (plus a shareable **Check Blink** at `/api/actions/check/[mint]`).
+3. **SAPA Shield & Wallet Health Scanner (`/guard`)**
+   - Built for newly listed and long-tail SPL tokens: paste any Solana mint or search pools by name/symbol to run a deterministic **0–100 Risk Score** (`SAFE / CAUTION / AVOID`) across mint authority, freeze authority, top-10 holder concentration, pool liquidity, pool age, recent DEX buy/sell flow, and **live Jupiter round-trip sellability simulation** (honeypot & hidden-tax detection).
+   - Tracks scan-over-scan changes (`shield_scans` history), scans your entire connected wallet in one tap for risky/illiquid dust, unlocks **SAPA Swap** with safety gating, and exposes a shareable **Check Blink** (`/api/actions/check/[mint]`).
 
 4. **Pay With Any Token Invoices & Solana Blinks (`/pay` & `/pay/[id]`)**
-   - Create persistent local-fiat invoices stored in **Neon Postgres**, quoted live to USDC via CoinGecko FX rates.
+   - Create persistent local-fiat invoices in **Neon Postgres** (`invoices`) with **due dates**, **overdue badges**, one-tap **reminders**, **recurring templates** (`weekly`, `biweekly`, `monthly`), and **CSV / Print-to-PDF** export.
    - Generates a scannable **QR code**, mobile checkout link (`/pay/[id]`), and shareable **Solana Blink** (`/api/actions/pay/[id]`).
-   - Payers connect their wallet, pick **any liquid token they hold**, verify pool depth, and settle **exact USDC directly to the freelancer** via **Jupiter**.
+   - Payers connect any wallet, pay with **any liquid token they hold**, and settle **exact USDC directly to the freelancer** via **Jupiter**.
+
+5. **Automated Telegram Price Alerts (`@SapaAlertBot` + Cloudflare Cron)**
+   - Set **Above / Below** USD or local-fiat target price alerts on any token, stock, or commodity and link Telegram via `@SapaAlertBot` (`/start`, `/alerts`, `/unlink`).
+   - Checked automatically every 5 minutes by Cloudflare Workers Cron (`*/5 * * * *` via `custom-worker.mjs` → `/api/cron/alerts`) against live CoinGecko prices.
 
 ---
 
@@ -44,31 +55,36 @@ Instead of forcing everyday freelancers to juggle five separate crypto dashboard
 
 All CoinGecko requests run strictly server-side (zero API keys exposed to the browser) using the CoinGecko Analyst API:
 
-| Feature | Endpoints Used |
+| Feature | CoinGecko Endpoints Used |
 |---|---|
 | Multi-fiat FX rates (`NGN, USD, EUR, GBP, PHP, CAD, AUD, MYR`) | `GET /simple/price` |
-| Live Market News in Pocket | `GET /news` |
-| Live Markets, Watchlist & Asset Details | `GET /onchain/networks/solana/trending_pools`, `pools?sort=h24_volume_usd_desc`, `/coins/{id}`, `/onchain/networks/solana/pools/{pool}/ohlcv/{timeframe}`, `/coins/{id}/market_chart` |
-| Live wallet & watchlist pricing / metadata | `GET /onchain/simple/networks/solana/token_price/{mints}`, `GET /onchain/networks/solana/tokens/multi/{mints}?include=top_pools` |
-| SAPA Shield security, holders, pools & trade flow | `GET /onchain/networks/solana/tokens/{mint}/info`, `/top_holders`, `/pools`, `/pools/{pool}/trades` |
-| Token discovery by name/symbol | `GET /onchain/search/pools?network=solana` |
-| Live Solana stocks, ETFs & tokenized commodities | `GET /coins/markets?category=tokenized-stock`, `tokenized-exchange-traded-funds-etfs`, `tokenized-commodity-exchange-traded-products-etps`, `tokenized-commodities`, `GET /coins/list?include_platform=true`, `GET /rwas/markets` |
-| Daily Money Note 24h moves, PnL & recent DEX trades | `GET /onchain/wallets/{address}/pnl?networks=solana`, `GET /onchain/networks/solana/wallets/{address}/trades` |
+| Live English Market & RWA News | `GET /news` (filtered server-side for English-only, excluding Tree News) |
+| Solana Tokens, New Pools & Safe Gems Screener | `GET /onchain/networks/solana/trending_pools`, `/pools`, `/new_pools`, `GET /onchain/pools/megafilter` |
+| Solana Market-Wide Gainers & Losers (`1H / 24H / 7D`) | `GET /coins/top_gainers_losers`, `GET /coins/list?include_platform=true` |
+| Live Wallet, Watchlist & Price Alert Quotes | `GET /onchain/simple/networks/solana/token_price/{mints}`, `GET /onchain/networks/solana/tokens/multi/{mints}?include=top_pools` |
+| Charts & Pool OHLCV | `GET /onchain/networks/solana/pools/{pool}/ohlcv/{timeframe}`, `GET /coins/{id}/market_chart` |
+| Shield Security, Holders, Smart Money & Whale Trades | `GET /onchain/networks/solana/tokens/{mint}/info`, `/top_holders`, `/holders_chart`, `/top_traders`, `/trades`, `/pools`, `/pools/{pool}/trades` |
+| Social Sentiment, Watchlist Reach & Official Links | `GET /coins/{id}?community_data=true`, `GET /onchain/networks/solana/tokens/{mint}/info` |
+| Token Discovery Search | `GET /onchain/search/pools?network=solana` |
+| Live Solana Stocks, ETFs & Enriched Commodities/RWAs | `GET /coins/markets?category=tokenized-stock`, `tokenized-exchange-traded-funds-etfs`, `tokenized-commodities`, `GET /rwas/list`, `GET /rwas/{id}?tokenized_market_data=true`, `GET /rwas/markets` |
+| Daily Money Note PnL & Recent DEX Trades | `GET /onchain/wallets/{address}/pnl?networks=solana`, `GET /onchain/networks/solana/wallets/{address}/trades` |
 
 Market data powered by [CoinGecko](https://www.coingecko.com).
 
 ---
 
-## How Solana Is Used
+## How Solana, Caching & PWA Are Used
 
-- **Mainnet-Beta Wallet Adapter:** Connects Phantom and Solflare via `@solana/wallet-adapter-react` (`src/components/providers/SolanaWalletProvider.tsx`).
-- **SPL + Token-2022 Reads & Verification:** Reads live SOL, SPL, and Token-2022 balances (including tokenized stocks and commodities) and verifies confirmed settlement signatures onchain (`src/lib/server/solana.ts`).
-- **Jupiter Mainnet Swaps & USDC Settlement:** Quotes `ExactIn` and `ExactOut` routes via Jupiter v1 and builds unsigned Mainnet transactions for Markets Buy/Sell, SAPA Swap, and invoice settlement (`src/lib/server/jupiter.ts`).
+- **Mainnet-Beta Wallet Adapter + Custom Picker:** Connects Phantom, Solflare, and Mobile Wallet Adapter via `@solana/wallet-adapter-react` (`src/components/providers/SolanaWalletProvider.tsx`, `src/components/wallet/WalletPickerModal.tsx`).
+- **SPL + Token-2022 Reads & Settlement Verification:** Reads live SOL, SPL, and Token-2022 balances (including tokenized stocks and commodities) and verifies confirmed settlement signatures onchain (`src/lib/server/solana.ts`).
+- **Jupiter Mainnet Swaps & Round-Trip Sell Simulation:** Quotes `ExactIn` and `ExactOut` routes via Jupiter v1 (`src/lib/server/jupiter.ts`) for Markets Buy/Sell, SAPA Swap, Shield sellability checks, and invoice USDC settlement.
 - **Solana Actions / Blinks (v2.2):** Exposes `/actions.json`, `/api/actions/pay/[id]`, and `/api/actions/check/[mint]` with CORS and Solana Actions headers.
+- **3-Layer Edge Caching:** Combines in-isolate memory + **Cloudflare KV (`SAPA_CACHE`)** + browser `sessionStorage` SWR + HTTP `Cache-Control` headers.
+- **Installable PWA:** Includes Web App Manifest (`src/app/manifest.ts`), Service Worker (`public/sw.js`), and install prompt (`src/components/layout/PwaInstallBanner.tsx`).
 
 ---
 
-## Local Setup
+## Local Setup & Commands
 
 1. **Install dependencies**
    ```bash
@@ -87,57 +103,38 @@ Market data powered by [CoinGecko](https://www.coingecko.com).
    - `DATABASE_URL` — Neon Postgres connection string
    - `NEXT_PUBLIC_APP_URL` — Public app URL (e.g. `http://localhost:3000` locally or your Workers URL in prod)
 
-3. **Create the `invoices` and `watchlist_items` tables in Neon Postgres**
-   ```sql
-   CREATE TABLE IF NOT EXISTS invoices (
-     id TEXT PRIMARY KEY,
-     creator_wallet TEXT NOT NULL,
-     title TEXT NOT NULL,
-     client_name TEXT,
-     fiat_currency TEXT NOT NULL,
-     fiat_amount DOUBLE PRECISION NOT NULL,
-     usdc_amount DOUBLE PRECISION NOT NULL,
-     fx_rate_at_creation DOUBLE PRECISION NOT NULL,
-     status TEXT NOT NULL DEFAULT 'PENDING',
-     paid_tx_signature TEXT,
-     paid_by_wallet TEXT,
-     paid_token_mint TEXT,
-     paid_token_symbol TEXT,
-     paid_token_amount DOUBLE PRECISION,
-     paid_fiat_value DOUBLE PRECISION,
-     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-     paid_at TIMESTAMPTZ
-   );
-   CREATE INDEX IF NOT EXISTS idx_invoices_creator_wallet ON invoices (creator_wallet, created_at DESC);
+   Optional (for Telegram alerts & Cron):
+   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`, `CRON_SECRET`
 
-   CREATE TABLE IF NOT EXISTS watchlist_items (
-     id TEXT PRIMARY KEY,
-     wallet_address TEXT NOT NULL,
-     mint TEXT NOT NULL,
-     kind TEXT NOT NULL,
-     symbol TEXT NOT NULL,
-     name TEXT NOT NULL,
-     image_url TEXT,
-     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-   );
-   CREATE INDEX IF NOT EXISTS idx_watchlist_wallet_created ON watchlist_items (wallet_address, created_at DESC);
+3. **Run Neon Postgres migrations**
+   Run the Drizzle schema migration and idempotent setup script (`invoices`, `watchlist_items`, `swaps`, `client_events`, `portfolio_snapshots`, `shield_scans`, `telegram_links`, `price_alerts`):
+   ```bash
+   pnpm exec drizzle-kit push
+   node --env-file=.env scripts/migrate.mjs
    ```
 
-4. **Run locally**
+4. **Run locally & verify**
    ```bash
    pnpm run dev
    ```
-
-5. **Build & Deploy to Cloudflare Workers**
+   Verify lint, TypeScript types, and the 45 unit tests (`tests/*.test.ts`):
    ```bash
-   pnpm exec wrangler login
-   pnpm run cf:build
-   pnpm run cf:deploy
+   pnpm run lint
+   pnpm exec tsc --noEmit
+   pnpm test
    ```
-   Set `COINGECKO_API_KEY`, `COINGECKO_API_BASE_URL`, `SOLANA_RPC_URL`, and `DATABASE_URL` as Worker secrets via `wrangler secret put <NAME>`.
+
+5. **Build & Deploy to Cloudflare Workers (with `custom-worker.mjs` Cron)**
+   ```bash
+   npx wrangler login
+   pnpm run cf:build
+   npx wrangler deploy
+   ```
+   Set runtime secrets via `npx wrangler secret put <NAME>`:
+   `COINGECKO_API_KEY`, `COINGECKO_API_BASE_URL`, `SOLANA_RPC_URL`, `DATABASE_URL`, plus optional `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`, `CRON_SECRET`.
 
 ---
 
 ## Screenshots
 
-_Add 2–4 screenshots or GIFs of Pocket + News, Markets (Tokens / Stocks / Commodities), SAPA Swap, and Get Paid + Blink before submitting._
+_Add 2–4 screenshots or GIFs of Pocket + Daily Money Note, Markets (Safe Gems / Movers / Stocks), Asset Details (Whale Moves / Social / RWA), SAPA Shield, and Get Paid + Blink before submitting._
