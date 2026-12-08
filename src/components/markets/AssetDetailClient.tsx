@@ -30,6 +30,7 @@ import {
 } from "@/components/markets/AssetAnalysisAndNewsTabs";
 import { AssetPriceChart } from "@/components/markets/AssetPriceChart";
 import { AssetShieldTab } from "@/components/markets/AssetShieldTab";
+import { AssetSocialTab } from "@/components/markets/AssetSocialTab";
 import {
   AssetTradeModal,
   type TradeAssetTarget,
@@ -77,7 +78,7 @@ function ChangeBadge({
   );
 }
 
-type DetailTab = "overview" | "shield" | "analysis" | "news";
+type DetailTab = "overview" | "shield" | "analysis" | "news" | "social";
 
 /**
  * Rich, tabbed Asset Details screen for any Solana Token, US Stock/ETF, or Commodity.
@@ -94,7 +95,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
       : undefined;
 
   const [detail, setDetail] = useState<AssetDetailResponse | null>(() =>
-    readClientCache<AssetDetailResponse>(`asset:v2:${mint}:${hintKind || "auto"}`)
+    readClientCache<AssetDetailResponse>(`asset:v3:${mint}:${hintKind || "auto"}`)
   );
   const [rates, setRates] = useState<MultiFiatRates | null>(() =>
     readClientCache<MultiFiatRates>("rates")
@@ -128,7 +129,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
 
   const loadDetailAndRates = useCallback(async () => {
     setDetailError(null);
-    if (!readClientCache(`asset:v2:${mint}:${hintKind || "auto"}`)) {
+    if (!readClientCache(`asset:v3:${mint}:${hintKind || "auto"}`)) {
       setLoadingDetail(true);
     }
     try {
@@ -142,7 +143,7 @@ export function AssetDetailClient({ mint }: { mint: string }) {
         throw new Error(detailJson.error || "Could not load asset details.");
       }
       setDetail(detailJson);
-      writeClientCache(`asset:v2:${mint}:${hintKind || "auto"}`, detailJson, 120_000);
+      writeClientCache(`asset:v3:${mint}:${hintKind || "auto"}`, detailJson, 120_000);
 
       if (ratesRes.ok) {
         const ratesJson = (await ratesRes.json()) as MultiFiatRates;
@@ -322,21 +323,26 @@ export function AssetDetailClient({ mint }: { mint: string }) {
     : null;
 
   const effectiveTab: DetailTab =
-    detail && detail.kind !== "token" && activeTab === "shield" ? "overview" : activeTab;
+    detail && detail.kind !== "token" && activeTab === "shield"
+      ? "overview"
+      : detail && detail.kind === "token" && activeTab === "news"
+        ? "social"
+        : activeTab;
 
   const tabs: Array<{ key: DetailTab; label: string }> =
     detail?.kind === "token"
       ? [
-        { key: "overview", label: "Overview" },
-        { key: "shield", label: "Shield" },
-        { key: "analysis", label: "Analysis" },
-        { key: "news", label: "News" },
-      ]
+          { key: "overview", label: "Overview" },
+          { key: "shield", label: "Shield" },
+          { key: "analysis", label: "Analysis" },
+          { key: "social", label: "Social" },
+        ]
       : [
-        { key: "overview", label: "Overview" },
-        { key: "analysis", label: "Analysis" },
-        { key: "news", label: "News" },
-      ];
+          { key: "overview", label: "Overview" },
+          { key: "analysis", label: "Analysis" },
+          { key: "news", label: "News" },
+          { key: "social", label: "Social" },
+        ];
 
   return (
     <AppShell>
@@ -873,8 +879,13 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                     <AssetAnalysisTab detail={detail} currency={currency} fx={fx} />
                   )}
 
-                  {/* TAB 4: NEWS */}
-                  {effectiveTab === "news" && <AssetNewsTab detail={detail} />}
+                  {/* TAB 4: NEWS (Stocks & Commodities) */}
+                  {effectiveTab === "news" && detail.kind !== "token" && (
+                    <AssetNewsTab detail={detail} />
+                  )}
+
+                  {/* TAB 5: SOCIAL (CoinGecko Community & Channels) */}
+                  {effectiveTab === "social" && <AssetSocialTab detail={detail} />}
                 </div>
 
                 {/* Right 4 Columns (Desktop Sticky Action Rail) */}

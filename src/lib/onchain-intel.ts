@@ -389,9 +389,19 @@ export function parseTokenWhaleTradesPayload(
   if (parsed.length === 0) return empty;
 
   parsed.sort((a, b) => b.tsMs - a.tsMs);
-  const trades: WhaleTradeRow[] = parsed
-    .slice(0, Math.max(1, limit))
-    .map(({ tsMs: _ts, ...row }) => row);
+  const trades: WhaleTradeRow[] = parsed.slice(0, Math.max(1, limit)).map((item) => ({
+    id: item.id,
+    kind: item.kind,
+    volumeUsd: item.volumeUsd,
+    tokenAmount: item.tokenAmount,
+    priceUsd: item.priceUsd,
+    dex: item.dex,
+    maker: item.maker,
+    txHash: item.txHash,
+    timestamp: item.timestamp,
+    txUrl: item.txUrl,
+    makerUrl: item.makerUrl,
+  }));
 
   const totalVolume = buyVolumeUsd + sellVolumeUsd;
   const buySharePct = totalVolume > 0 ? (buyVolumeUsd / totalVolume) * 100 : null;

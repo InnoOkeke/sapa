@@ -1,3 +1,4 @@
+import type { AssetSocialProfile } from "@/lib/asset-social";
 import type { FiatCurrencyCode } from "@/lib/currencies";
 import type { HoldingPnl } from "@/lib/portfolio-stats";
 import type { RwaProfile } from "@/lib/rwa-enrichment";
@@ -8,6 +9,7 @@ export type {
   PriceAlertItem,
   TelegramLinkSummary,
 } from "@/lib/alerts";
+export type { AssetSocialProfile } from "@/lib/asset-social";
 export type {
   MarketMoverItem,
   MarketMoversResponse,
@@ -416,6 +418,7 @@ export interface AssetDetailResponse {
   analysisHeadline: string;
   analysisSignals: AnalysisSignal[];
   rwaProfile?: RwaProfile | null;
+  social?: AssetSocialProfile | null;
   assetNews: NewsArticle[];
   marketPulseNews: NewsArticle[];
   updatedAt: string;

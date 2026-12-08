@@ -1,3 +1,4 @@
+import { buildAssetSocialProfile } from "@/lib/asset-social";
 import { SUPPORTED_CURRENCIES, type FiatCurrencyCode } from "@/lib/currencies";
 import {
   buildSolanaMoversList,
@@ -1500,7 +1501,7 @@ export async function getAssetFullDetailCached(
   mint: string,
   hintKind?: AssetKind
 ): Promise<{ data: AssetDetailResponse; cacheStatus: CacheStatus }> {
-  const key = `sapa:asset-detail:v4:${mint}:${hintKind || "auto"}`;
+  const key = `sapa:asset-detail:v5:${mint}:${hintKind || "auto"}`;
   const { value, cacheStatus } = await cachedFetchWithMeta<AssetDetailResponse>(
     key,
     180,
@@ -1519,6 +1520,8 @@ export async function getAssetFullDetailCached(
             twitter_handle?: string | null;
             telegram_handle?: string | null;
             discord_url?: string | null;
+            farcaster_url?: string | null;
+            zora_url?: string | null;
             categories?: string[];
             gt_score?: number | null;
             gt_score_details?: {
@@ -1544,10 +1547,22 @@ export async function getAssetFullDetailCached(
         name?: string;
         categories?: string[];
         description?: { en?: string };
+        sentiment_votes_up_percentage?: number | null;
+        sentiment_votes_down_percentage?: number | null;
+        watchlist_portfolio_users?: number | null;
         links?: {
           homepage?: string[];
+          whitepaper?: string | null;
+          blockchain_site?: string[];
+          official_forum_url?: string[];
+          chat_url?: string[];
+          announcement_url?: string[];
           twitter_screen_name?: string | null;
           telegram_channel_identifier?: string | null;
+          subreddit_url?: string | null;
+          repos_url?: {
+            github?: string[];
+          };
         };
         image?: { large?: string; small?: string };
         market_data?: {
@@ -1603,7 +1618,7 @@ export async function getAssetFullDetailCached(
         ? await cgFetch<CoinDetailResp>(
             `/coins/${encodeURIComponent(
               coingeckoCoinId
-            )}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false`,
+            )}?localization=false&tickers=false&market_data=true&community_data=true&developer_data=false`,
             300
           ).catch(() => null)
         : null;
@@ -1693,78 +1708,81 @@ export async function getAssetFullDetailCached(
 
       const gtScore = shield?.gtScore ?? infoAttr?.gt_score ?? null;
 
-      // News fetch & matching
-      interface RawNewsRow {
-        title?: string;
-        url?: string;
-        image?: string | null;
-        author?: string | null;
-        posted_at?: string;
-        source_name?: string;
-        related_coin_ids?: string[];
-      }
-      const normalizeNews = (rows: RawNewsRow[]): NewsArticle[] =>
-        filterCleanEnglishNews(
-          rows
-            .filter((r) => r.title && r.url)
-            .map((r, idx) => ({
-              id: `${r.posted_at || idx}-${r.title!.slice(0, 24)}`,
-              title: r.title!,
-              url: r.url!,
-              imageUrl: r.image || null,
-              author: r.author || null,
-              sourceName: r.source_name || "CoinGecko News",
-              postedAt: r.posted_at || new Date().toISOString(),
-              relatedCoinIds: Array.isArray(r.related_coin_ids) ? r.related_coin_ids : [],
-            }))
+      const assetNews: NewsArticle[] = [];
+      let marketPulseNews: NewsArticle[] = [];
+
+      if (kind !== "token") {
+        interface RawNewsRow {
+          title?: string;
+          url?: string;
+          image?: string | null;
+          author?: string | null;
+          posted_at?: string;
+          source_name?: string;
+          related_coin_ids?: string[];
+        }
+        const normalizeNews = (rows: RawNewsRow[]): NewsArticle[] =>
+          filterCleanEnglishNews(
+            rows
+              .filter((r) => r.title && r.url)
+              .map((r, idx) => ({
+                id: `${r.posted_at || idx}-${r.title!.slice(0, 24)}`,
+                title: r.title!,
+                url: r.url!,
+                imageUrl: r.image || null,
+                author: r.author || null,
+                sourceName: r.source_name || "CoinGecko News",
+                postedAt: r.posted_at || new Date().toISOString(),
+                relatedCoinIds: Array.isArray(r.related_coin_ids) ? r.related_coin_ids : [],
+              }))
+          );
+
+        const [generalNewsPage1Raw, generalNewsPage2Raw, coinNewsRaw] = await Promise.all([
+          cgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>("/news?per_page=20&page=1", 600).catch(
+            () => [] as RawNewsRow[]
+          ),
+          cgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>("/news?per_page=20&page=2", 600).catch(
+            () => [] as RawNewsRow[]
+          ),
+          coingeckoCoinId
+            ? cgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>(
+                `/news?coin_id=${encodeURIComponent(coingeckoCoinId)}&per_page=20`,
+                600
+              ).catch(() => [] as RawNewsRow[])
+            : Promise.resolve([] as RawNewsRow[]),
+        ]);
+
+        const generalNews = normalizeNews([
+          ...(Array.isArray(generalNewsPage1Raw)
+            ? generalNewsPage1Raw
+            : generalNewsPage1Raw.data || []),
+          ...(Array.isArray(generalNewsPage2Raw)
+            ? generalNewsPage2Raw
+            : generalNewsPage2Raw.data || []),
+        ]);
+        const coinNewsCandidates = normalizeNews(
+          Array.isArray(coinNewsRaw) ? coinNewsRaw : coinNewsRaw.data || []
         );
 
-      const [generalNewsPage1Raw, generalNewsPage2Raw, coinNewsRaw] = await Promise.all([
-        cgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>("/news?per_page=20&page=1", 600).catch(
-          () => [] as RawNewsRow[]
-        ),
-        cgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>("/news?per_page=20&page=2", 600).catch(
-          () => [] as RawNewsRow[]
-        ),
-        coingeckoCoinId
-          ? cgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>(
-              `/news?coin_id=${encodeURIComponent(coingeckoCoinId)}&per_page=20`,
-              600
-            ).catch(() => [] as RawNewsRow[])
-          : Promise.resolve([] as RawNewsRow[]),
-      ]);
+        const keywords = buildNewsKeywords({
+          symbol,
+          referenceSymbol,
+          name,
+          coingeckoCoinId,
+        });
 
-      const generalNews = normalizeNews([
-        ...(Array.isArray(generalNewsPage1Raw)
-          ? generalNewsPage1Raw
-          : generalNewsPage1Raw.data || []),
-        ...(Array.isArray(generalNewsPage2Raw)
-          ? generalNewsPage2Raw
-          : generalNewsPage2Raw.data || []),
-      ]);
-      const coinNewsCandidates = normalizeNews(
-        Array.isArray(coinNewsRaw) ? coinNewsRaw : coinNewsRaw.data || []
-      );
-
-      const keywords = buildNewsKeywords({
-        symbol,
-        referenceSymbol,
-        name,
-        coingeckoCoinId,
-      });
-
-      const seenNewsUrl = new Set<string>();
-      const assetNews: NewsArticle[] = [];
-      for (const art of [...coinNewsCandidates, ...generalNews]) {
-        if (seenNewsUrl.has(art.url)) continue;
-        if (matchesAssetNews(art, coingeckoCoinId, keywords)) {
-          seenNewsUrl.add(art.url);
-          assetNews.push(art);
-          if (assetNews.length >= 6) break;
+        const seenNewsUrl = new Set<string>();
+        for (const art of [...coinNewsCandidates, ...generalNews]) {
+          if (seenNewsUrl.has(art.url)) continue;
+          if (matchesAssetNews(art, coingeckoCoinId, keywords)) {
+            seenNewsUrl.add(art.url);
+            assetNews.push(art);
+            if (assetNews.length >= 6) break;
+          }
         }
-      }
 
-      const marketPulseNews = assetNews.length === 0 ? generalNews.slice(0, 4) : [];
+        marketPulseNews = assetNews.length === 0 ? generalNews.slice(0, 4) : [];
+      }
 
       // Plain-English SAPA Analysis Signals (strictly derived from live metrics)
       const analysisSignals: AnalysisSignal[] = [];
@@ -1913,14 +1931,19 @@ export async function getAssetFullDetailCached(
         });
       }
 
+      const social = buildAssetSocialProfile({
+        mint,
+        symbol,
+        coingeckoCoinId,
+        infoAttr,
+        coinDetail,
+      });
+
       const rawWebsite =
-        infoAttr?.websites?.[0] ||
-        coinDetail?.links?.homepage?.find((h) => Boolean(h && h.trim())) ||
+        social.resources.websites[0] ||
         null;
-      const twitterHandle =
-        infoAttr?.twitter_handle || coinDetail?.links?.twitter_screen_name || null;
-      const telegramHandle =
-        infoAttr?.telegram_handle || coinDetail?.links?.telegram_channel_identifier || null;
+      const twitterHandle = social.channels.twitterHandle;
+      const telegramHandle = social.channels.telegramHandle;
 
       return {
         mint,
@@ -2013,6 +2036,7 @@ export async function getAssetFullDetailCached(
         analysisHeadline,
         analysisSignals,
         rwaProfile,
+        social,
         assetNews,
         marketPulseNews,
         updatedAt: new Date().toISOString(),
