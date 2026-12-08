@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DEFAULT_SAPA_APP_URL,
   formatTelegramAlertMessage,
   parseTelegramStartCommand,
+  resolveAlertAppUrl,
   shouldTriggerPriceAlert,
 } from "../src/lib/alerts.ts";
 
@@ -74,4 +76,33 @@ test("parseTelegramStartCommand parses /start, /alerts, /unlink, and ignores pla
   assert.deepEqual(parseTelegramStartCommand("/alerts"), { command: "alerts", arg: null });
   assert.deepEqual(parseTelegramStartCommand("/unlink"), { command: "unlink", arg: null });
   assert.deepEqual(parseTelegramStartCommand("hello there"), { command: null, arg: null });
+});
+
+test("resolveAlertAppUrl ignores localhost origins and prefers production origin or fallback", () => {
+  assert.equal(
+    resolveAlertAppUrl({
+      headerUrl: null,
+      requestUrl: "http://localhost:3000/api/cron/alerts",
+      envAppUrl: "http://127.0.0.1:3000",
+    }),
+    DEFAULT_SAPA_APP_URL
+  );
+
+  assert.equal(
+    resolveAlertAppUrl({
+      headerUrl: "https://sapa.inno-okeke.workers.dev/",
+      requestUrl: "http://localhost:3000/api/cron/alerts",
+      envAppUrl: null,
+    }),
+    "https://sapa.inno-okeke.workers.dev"
+  );
+
+  assert.equal(
+    resolveAlertAppUrl({
+      headerUrl: "http://localhost:3000",
+      requestUrl: "https://sapa.inno-okeke.workers.dev/api/cron/alerts",
+      envAppUrl: null,
+    }),
+    "https://sapa.inno-okeke.workers.dev"
+  );
 });

@@ -8,9 +8,10 @@ export { BucketCachePurge, DOQueueHandler, DOShardedTagCache };
 
 export default {
   async fetch(request, env, ctx) {
-    if (request.headers.has("x-sapa-cron-internal")) {
+    if (request.headers.has("x-sapa-cron-internal") || request.headers.has("x-sapa-app-url")) {
       const headers = new Headers(request.headers);
       headers.delete("x-sapa-cron-internal");
+      headers.delete("x-sapa-app-url");
       const sanitized = new Request(request, { headers });
       return handler.fetch(sanitized, env, ctx);
     }
@@ -23,6 +24,7 @@ export default {
     ).replace(/\/$/, "");
     const headers = new Headers({
       "x-sapa-cron-internal": "1",
+      "x-sapa-app-url": baseUrl,
     });
     if (env.CRON_SECRET) {
       headers.set("authorization", `Bearer ${env.CRON_SECRET}`);

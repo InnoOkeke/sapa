@@ -32,8 +32,14 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+const rawMetadataUrl = process.env.NEXT_PUBLIC_APP_URL?.trim() || "";
+const metadataOrigin =
+  rawMetadataUrl && !/localhost|127\.0\.0\.1/i.test(rawMetadataUrl)
+    ? rawMetadataUrl
+    : "https://sapa.inno-okeke.workers.dev";
+
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"),
+  metadataBase: new URL(metadataOrigin),
   title: "SAPA — Plain-English Solana Money for Global Freelancers",
   description:
     "Get paid in any token, verify any Solana coin before you swap, save in live tokenized stocks, and export timestamped tax receipts — in your local currency.",

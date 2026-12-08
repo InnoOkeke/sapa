@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { priceAlerts, telegramLinks } from "@/db/schema";
 import {
   formatTelegramAlertMessage,
+  resolveAlertAppUrl,
   shouldTriggerPriceAlert,
   type AlertDirection,
   type AlertStatus,
@@ -66,8 +67,11 @@ export async function POST(req: Request) {
         : [];
     const linkByWallet = new Map(links.map((l) => [l.walletAddress, l.chatId]));
 
-    const appUrl =
-      process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://sapa.inno-okeke.workers.dev";
+    const appUrl = resolveAlertAppUrl({
+      headerUrl: req.headers.get("x-sapa-app-url"),
+      requestUrl: req.url,
+      envAppUrl: process.env["APP_URL"],
+    });
 
     let triggeredCount = 0;
     let notifiedCount = 0;

@@ -2,6 +2,41 @@ export type AlertDirection = "above" | "below";
 
 export type AlertStatus = "ACTIVE" | "TRIGGERED" | "PAUSED";
 
+export const DEFAULT_SAPA_APP_URL = "https://sapa.inno-okeke.workers.dev";
+
+function isNonLocalHttpOrigin(raw?: string | null): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0") {
+      return null;
+    }
+    return parsed.origin.replace(/\/$/, "");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves the canonical public SAPA origin for alert links, ignoring localhost
+ * values that Next.js may inline from a developer `.env` at build time.
+ */
+export function resolveAlertAppUrl(params: {
+  headerUrl?: string | null;
+  requestUrl?: string | null;
+  envAppUrl?: string | null;
+}): string {
+  return (
+    isNonLocalHttpOrigin(params.headerUrl) ||
+    isNonLocalHttpOrigin(params.requestUrl) ||
+    isNonLocalHttpOrigin(params.envAppUrl) ||
+    DEFAULT_SAPA_APP_URL
+  );
+}
+
 export interface PriceAlertItem {
   id: string;
   walletAddress: string;
