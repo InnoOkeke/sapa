@@ -17,7 +17,7 @@ const HygieneBodySchema = z.object({
       })
     )
     .min(1, "Select at least one token account")
-    .max(12, "Maximum 12 accounts per transaction"),
+    .max(10, "Maximum 10 accounts per transaction"),
 });
 
 export async function POST(req: Request) {

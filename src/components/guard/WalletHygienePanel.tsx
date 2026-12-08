@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import {
   AlertCircle,
@@ -9,13 +9,19 @@ import {
   ExternalLink,
   KeyRound,
   Loader2,
+  Plus,
+  RefreshCw,
   ShieldCheck,
 } from "lucide-react";
 import { signAndSendBase64Transaction } from "@/lib/client-solana";
+import {
+  buildWalletHygieneTxInBrowser,
+  scanWalletHygieneInBrowser,
+} from "@/lib/client-wallet-hygiene";
 import { formatFiat, type FiatCurrencyCode } from "@/lib/currencies";
 import type { TokenProgramKind, WalletHygieneSummary } from "@/lib/types";
 import { cn, shortenAddress } from "@/lib/utils";
-import { chunkHygieneTargets } from "@/lib/wallet-hygiene";
+import { chunkHygieneTargets, type MintMetadataHint } from "@/lib/wallet-hygiene";
 
 interface HygieneBuildResponse {
   transactionBase64: string;
@@ -25,26 +31,40 @@ interface HygieneBuildResponse {
   error?: string;
 }
 
+const SOL_MINT_REGEX = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
 /**
  * Interactive Wallet Hygiene cards inside Scan My Wallet:
  * 1) Reclaim Rent SOL by closing empty 0-balance SPL / Token-2022 accounts.
  * 2) Inspect & revoke active third-party delegated token approvals.
+ * Uses server-provided hygiene when an indexed RPC is configured, or scans
+ * directly from the browser against NEXT_PUBLIC_SOLANA_RPC_URL (PublicNode).
  */
 export function WalletHygienePanel({
   walletAddress,
-  hygiene,
+  serverHygiene,
+  candidateMints,
+  metadataByMint,
   solFiatPrice,
   currency,
   onActionComplete,
 }: {
   walletAddress: string;
-  hygiene: WalletHygieneSummary;
+  serverHygiene: WalletHygieneSummary | null;
+  candidateMints?: string[];
+  metadataByMint?: Record<string, MintMetadataHint>;
   solFiatPrice: number | null;
   currency: FiatCurrencyCode;
   onActionComplete: () => Promise<void> | void;
 }) {
   const { connection } = useConnection();
   const { sendTransaction, signTransaction, wallet } = useWallet();
+
+  const [browserHygiene, setBrowserHygiene] = useState<WalletHygieneSummary | null>(null);
+  const [scanningHygiene, setScanningHygiene] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [extraMintInput, setExtraMintInput] = useState("");
+  const [extraMints, setExtraMints] = useState<string[]>([]);
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -53,6 +73,87 @@ export function WalletHygienePanel({
     confirmed: boolean;
     message: string;
   } | null>(null);
+
+  const runBrowserScan = useCallback(
+    async (customExtras?: string[]) => {
+      if (!walletAddress || serverHygiene) return;
+      setScanningHygiene(true);
+      setScanError(null);
+      try {
+        const result = await scanWalletHygieneInBrowser({
+          walletAddress,
+          candidateMints,
+          extraMints: customExtras ?? extraMints,
+          metadataByMint,
+        });
+        setBrowserHygiene(result);
+      } catch (err) {
+        setScanError(
+          err instanceof Error
+            ? err.message
+            : "Could not inspect token accounts on Solana RPC."
+        );
+      } finally {
+        setScanningHygiene(false);
+      }
+    },
+    [candidateMints, extraMints, metadataByMint, serverHygiene, walletAddress]
+  );
+
+  useEffect(() => {
+    if (serverHygiene || !walletAddress) return;
+    let cancelled = false;
+    Promise.resolve().then(async () => {
+      if (cancelled) return;
+      setScanningHygiene(true);
+      setScanError(null);
+      try {
+        const result = await scanWalletHygieneInBrowser({
+          walletAddress,
+          candidateMints,
+          extraMints,
+          metadataByMint,
+        });
+        if (!cancelled) {
+          setBrowserHygiene(result);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setScanError(
+            err instanceof Error
+              ? err.message
+              : "Could not inspect token accounts on Solana RPC."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setScanningHygiene(false);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [candidateMints, extraMints, metadataByMint, serverHygiene, walletAddress]);
+
+  const hygiene = serverHygiene ?? browserHygiene;
+
+  const handleCheckExtraMint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = extraMintInput.trim();
+    if (!SOL_MINT_REGEX.test(cleaned)) {
+      setActionError("Enter a valid Solana token mint address to check.");
+      return;
+    }
+    setActionError(null);
+    const nextExtras = extraMints.includes(cleaned) ? extraMints : [cleaned, ...extraMints];
+    setExtraMints(nextExtras);
+    setExtraMintInput("");
+    if (!serverHygiene) {
+      await runBrowserScan(nextExtras);
+    }
+  };
 
   const executeHygiene = async (params: {
     key: string;
@@ -66,34 +167,43 @@ export function WalletHygienePanel({
     setTxResult(null);
 
     try {
-      const res = await fetch("/api/shield/wallet/hygiene", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+      let buildJson: HygieneBuildResponse;
+      if (hygiene?.scanSource === "indexed_rpc") {
+        const res = await fetch("/api/shield/wallet/hygiene", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            walletAddress,
+            action: params.action,
+            targets: params.targets,
+          }),
+        });
+        buildJson = (await res.json()) as HygieneBuildResponse;
+        if (!res.ok || !buildJson.transactionBase64) {
+          throw new Error(buildJson.error || "Could not prepare Solana transaction.");
+        }
+      } else {
+        buildJson = await buildWalletHygieneTxInBrowser({
           walletAddress,
           action: params.action,
           targets: params.targets,
-        }),
-      });
-      const json = (await res.json()) as HygieneBuildResponse;
-      if (!res.ok || !json.transactionBase64) {
-        throw new Error(json.error || "Could not prepare Solana transaction.");
+        });
       }
 
       const { signature, confirmed } = await signAndSendBase64Transaction({
-        transactionBase64: json.transactionBase64,
+        transactionBase64: buildJson.transactionBase64,
         connection,
         sendTransaction,
         signTransaction,
-        lastValidBlockHeight: json.lastValidBlockHeight,
+        lastValidBlockHeight: buildJson.lastValidBlockHeight,
         walletName: wallet?.adapter.name,
         walletAddress,
       });
 
       const detailNote =
-        params.action === "reclaim_sol" && json.estimatedSolReclaimed > 0
-          ? `Reclaimed ~${json.estimatedSolReclaimed.toFixed(4)} SOL across ${json.instructionCount} account${json.instructionCount === 1 ? "" : "s"}.`
-          : `${params.successLabel} (${json.instructionCount} account${json.instructionCount === 1 ? "" : "s"}).`;
+        params.action === "reclaim_sol" && buildJson.estimatedSolReclaimed > 0
+          ? `Reclaimed ~${buildJson.estimatedSolReclaimed.toFixed(4)} SOL across ${buildJson.instructionCount} account${buildJson.instructionCount === 1 ? "" : "s"}.`
+          : `${params.successLabel} (${buildJson.instructionCount} account${buildJson.instructionCount === 1 ? "" : "s"}).`;
 
       setTxResult({
         signature,
@@ -101,6 +211,9 @@ export function WalletHygienePanel({
         message: detailNote,
       });
 
+      if (!serverHygiene) {
+        await runBrowserScan();
+      }
       await Promise.resolve(onActionComplete());
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Transaction cancelled or failed.");
@@ -109,12 +222,42 @@ export function WalletHygienePanel({
     }
   };
 
-  const closeBatches = chunkHygieneTargets(hygiene.closeableAccounts, 12);
+  if (!hygiene && scanningHygiene) {
+    return (
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="sapa-card h-52 animate-pulse" />
+        <div className="sapa-card h-52 animate-pulse" />
+      </div>
+    );
+  }
+
+  if (!hygiene && scanError) {
+    return (
+      <div className="sapa-card-soft flex flex-wrap items-center justify-between gap-3 border-[#9A5B13]/25 bg-[#F8ECD6]/55 p-4 text-xs">
+        <div>
+          <p className="font-bold text-[#181613]">Reclaim Rent SOL &amp; Token Approvals</p>
+          <p className="mt-0.5 text-[#655F56]">{scanError}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void runBrowserScan()}
+          className="sapa-btn-secondary min-h-[34px] px-3.5 py-1.5 text-xs"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (!hygiene) return null;
+
+  const closeBatches = chunkHygieneTargets(hygiene.closeableAccounts, 10);
   const firstCloseBatch = closeBatches[0] || [];
   const firstCloseBatchSol = firstCloseBatch.reduce((acc, a) => acc + a.reclaimableSol, 0);
 
   const revocableApprovals = hygiene.approvals.filter((a) => a.canRevoke);
-  const revokeBatches = chunkHygieneTargets(revocableApprovals, 12);
+  const revokeBatches = chunkHygieneTargets(revocableApprovals, 10);
   const firstRevokeBatch = revokeBatches[0] || [];
 
   const totalFiatText =
@@ -223,83 +366,111 @@ export function WalletHygienePanel({
             )}
           </div>
 
-          {hygiene.closeableAccounts.length > 0 ? (
-            <div className="space-y-2">
-              <div className="max-h-56 divide-y divide-[#E5DEC9]/70 overflow-y-auto rounded-2xl border border-[#E5DEC9] bg-[#FBF9F4]">
-                {hygiene.closeableAccounts.map((acc) => {
-                  const rowKey = `close:${acc.tokenAccount}`;
-                  return (
-                    <div
-                      key={acc.tokenAccount}
-                      className="flex items-center justify-between gap-2.5 px-3 py-2.5 text-xs"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        {acc.imageUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={acc.imageUrl}
-                            alt={acc.symbol || acc.mint}
-                            className="h-7 w-7 shrink-0 rounded-full border border-[#E5DEC9] object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EAE2D3] text-[10px] font-bold text-[#181613]">
-                            {(acc.symbol || acc.mint).slice(0, 3)}
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate font-bold text-[#181613]">
-                              {acc.symbol || shortenAddress(acc.mint, 4)}
-                            </span>
-                            <span className="rounded-full bg-[#EAE2D3] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#655F56]">
-                              {acc.program === "token-2022" ? "T22" : "SPL"}
-                            </span>
-                          </div>
-                          <p className="font-mono-num text-[10px] text-[#156141]">
-                            +{acc.reclaimableSol.toFixed(5)} SOL
-                          </p>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={Boolean(busyKey)}
-                        onClick={() =>
-                          void executeHygiene({
-                            key: rowKey,
-                            action: "reclaim_sol",
-                            targets: [
-                              {
-                                tokenAccount: acc.tokenAccount,
-                                program: acc.program,
-                              },
-                            ],
-                            successLabel: "Account closed",
-                          })
-                        }
-                        className="sapa-btn-secondary min-h-[30px] shrink-0 px-3 py-1 text-[11px] disabled:opacity-50"
+          <div className="space-y-3">
+            {hygiene.closeableAccounts.length > 0 ? (
+              <>
+                <div className="max-h-52 divide-y divide-[#E5DEC9]/70 overflow-y-auto rounded-2xl border border-[#E5DEC9] bg-[#FBF9F4]">
+                  {hygiene.closeableAccounts.map((acc) => {
+                    const rowKey = `close:${acc.tokenAccount}`;
+                    return (
+                      <div
+                        key={acc.tokenAccount}
+                        className="flex items-center justify-between gap-2.5 px-3 py-2.5 text-xs"
                       >
-                        {busyKey === rowKey ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          "Close"
-                        )}
-                      </button>
-                    </div>
-                  );
-                })}
+                        <div className="flex min-w-0 items-center gap-2">
+                          {acc.imageUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={acc.imageUrl}
+                              alt={acc.symbol || acc.mint}
+                              className="h-7 w-7 shrink-0 rounded-full border border-[#E5DEC9] object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EAE2D3] text-[10px] font-bold text-[#181613]">
+                              {(acc.symbol || acc.mint).slice(0, 3)}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate font-bold text-[#181613]">
+                                {acc.symbol || shortenAddress(acc.mint, 4)}
+                              </span>
+                              <span className="rounded-full bg-[#EAE2D3] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#655F56]">
+                                {acc.program === "token-2022" ? "T22" : "SPL"}
+                              </span>
+                            </div>
+                            <p className="font-mono-num text-[10px] text-[#156141]">
+                              +{acc.reclaimableSol.toFixed(5)} SOL
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={Boolean(busyKey)}
+                          onClick={() =>
+                            void executeHygiene({
+                              key: rowKey,
+                              action: "reclaim_sol",
+                              targets: [
+                                {
+                                  tokenAccount: acc.tokenAccount,
+                                  program: acc.program,
+                                },
+                              ],
+                              successLabel: "Account closed",
+                            })
+                          }
+                          className="sapa-btn-secondary min-h-[30px] shrink-0 px-3 py-1 text-[11px] disabled:opacity-50"
+                        >
+                          {busyKey === rowKey ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            "Close"
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-[#655F56]">
+                  Only 0-balance accounts are listed. Closing returns rent SOL directly to your
+                  wallet and never touches held tokens.
+                </p>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 rounded-2xl border border-[#156141]/25 bg-[#E3F1E9]/45 px-3.5 py-3 text-xs font-semibold text-[#156141]">
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                All clean — zero empty token accounts locking your SOL.
               </div>
-              <p className="text-[11px] text-[#655F56]">
-                Only 0-balance accounts are listed. Closing returns rent SOL directly to your
-                wallet and never touches held tokens.
-              </p>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 rounded-2xl border border-[#156141]/25 bg-[#E3F1E9]/45 px-3.5 py-3 text-xs font-semibold text-[#156141]">
-              <ShieldCheck className="h-4 w-4 shrink-0" />
-              All clean — zero empty token accounts locking your SOL.
-            </div>
-          )}
+            )}
+
+            {!serverHygiene && (
+              <form onSubmit={handleCheckExtraMint} className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={extraMintInput}
+                  onChange={(e) => setExtraMintInput(e.target.value)}
+                  placeholder="Paste an old token mint to check rent..."
+                  className="sapa-input min-w-0 flex-1 bg-[#FBF9F4] px-3 py-1.5 text-[11px] text-[#181613] outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={scanningHygiene}
+                  className="sapa-btn-secondary min-h-[32px] shrink-0 px-3 py-1 text-[11px] disabled:opacity-50"
+                >
+                  {scanningHygiene ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <>
+                      <Plus className="h-3 w-3" />
+                      Check
+                    </>
+                  )}
+                </button>
+              </form>
+            )}
+          </div>
         </section>
 
         {/* Card 2: Active Token Approvals (Delegates) */}
@@ -440,6 +611,13 @@ export function WalletHygienePanel({
           )}
         </section>
       </div>
+
+      {hygiene.scanSource === "publicnode_discovery" && (
+        <p className="px-1 text-[11px] text-[#655F56]">
+          Scanned directly via PublicNode RPC across held tokens, recent transactions &amp; swap
+          history.
+        </p>
+      )}
     </div>
   );
 }

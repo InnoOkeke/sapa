@@ -223,6 +223,11 @@ export interface WalletShieldScanResponse {
   items: WalletShieldScanItem[];
   hygiene?: WalletHygieneSummary | null;
   hygieneError?: string | null;
+  hygieneCandidateMints?: string[];
+  hygieneMetadataByMint?: Record<
+    string,
+    { symbol?: string | null; name?: string | null; imageUrl?: string | null }
+  >;
 }
 
 export type TimeframeKey = "m5" | "h1" | "h6" | "h24";

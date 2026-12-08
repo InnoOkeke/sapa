@@ -1,10 +1,18 @@
+import { desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { getTokenSafetyAudit, getTokensMultiMetadata } from "@/lib/server/coingecko";
+import { getDb } from "@/db";
+import { swaps } from "@/db/schema";
+import {
+  getTokenSafetyAudit,
+  getTokensMultiMetadata,
+  getWalletPnlAndTrades,
+} from "@/lib/server/coingecko";
 import { checkRateLimit, rateLimitResponse } from "@/lib/server/rate-limit";
 import { attachAndRecordShieldHistory } from "@/lib/server/shield-history";
 import {
   USDC_MINT,
   WSOL_MINT,
+  getPrimaryRpcUrl,
   getWalletBalances,
   getWalletHygieneOnchain,
   isValidSolanaAddress,
@@ -46,16 +54,52 @@ export async function GET(req: Request) {
 
   try {
     let hygieneError: string | null = null;
-    const [rawBalances, initialHygiene] = await Promise.all([
+    const [rawBalances, cgWalletData, dbSwapsRows] = await Promise.all([
       getWalletBalances(address),
-      getWalletHygieneOnchain(address).catch((err) => {
-        const rawMsg = err instanceof Error ? err.message : "Failed to query Solana token accounts.";
-        hygieneError = /blocked|personal token|403|429|Too Many Requests|API key/i.test(rawMsg)
-          ? "Current Solana RPC blocks indexed account scans. Set SOLANA_RPC_URL to a free indexed RPC (e.g. Helius, Alchemy, or QuickNode) to enable live Reclaim SOL & Token Approvals."
-          : rawMsg;
-        return null;
-      }),
+      getWalletPnlAndTrades(address).catch(() => null),
+      Promise.resolve()
+        .then(() =>
+          getDb()
+            .select({
+              inputMint: swaps.inputMint,
+              outputMint: swaps.outputMint,
+            })
+            .from(swaps)
+            .where(eq(swaps.walletAddress, address))
+            .orderBy(desc(swaps.createdAt))
+            .limit(30)
+        )
+        .catch(() => [] as Array<{ inputMint: string; outputMint: string }>),
     ]);
+
+    const candidateMintSet = new Set<string>(rawBalances.map((b) => b.mint));
+    if (cgWalletData) {
+      for (const mintKey of Object.keys(cgWalletData.tokenPnlByMint)) {
+        candidateMintSet.add(mintKey);
+      }
+      for (const t of cgWalletData.trades) {
+        if (t.fromTokenAddress) candidateMintSet.add(t.fromTokenAddress);
+        if (t.toTokenAddress) candidateMintSet.add(t.toTokenAddress);
+      }
+    }
+    for (const row of dbSwapsRows) {
+      if (row.inputMint) candidateMintSet.add(row.inputMint);
+      if (row.outputMint) candidateMintSet.add(row.outputMint);
+    }
+
+    const isPublicNodeRpc = getPrimaryRpcUrl().toLowerCase().includes("publicnode.com");
+    const candidateMints = Array.from(candidateMintSet).slice(0, 60);
+
+    // When configured on free PublicNode, skip Cloudflare Workers' shared egress IP
+    // and let the browser scan directly via NEXT_PUBLIC_SOLANA_RPC_URL to avoid 429s.
+    const initialHygiene = !isPublicNodeRpc
+      ? await getWalletHygieneOnchain(address, { candidateMints }).catch((err) => {
+          const rawMsg =
+            err instanceof Error ? err.message : "Failed to query Solana token accounts.";
+          hygieneError = rawMsg;
+          return null;
+        })
+      : null;
     const baseAssets = rawBalances.filter((b) => BASE_SAFE_MINTS.has(b.mint));
     const candidates = rawBalances
       .filter((b) => !BASE_SAFE_MINTS.has(b.mint) && b.uiAmount > 0)
@@ -111,6 +155,34 @@ export async function GET(req: Request) {
     const overallStatus: ShieldVerdict =
       avoidCount > 0 ? "AVOID" : cautionCount > 0 ? "CAUTION" : "SAFE";
 
+    const hygieneMetadataByMint: Record<
+      string,
+      { symbol?: string | null; name?: string | null; imageUrl?: string | null }
+    > = {};
+    for (const item of items) {
+      hygieneMetadataByMint[item.mint] = {
+        symbol: item.symbol,
+        name: item.name,
+        imageUrl: item.imageUrl,
+      };
+    }
+
+    const metaLookupMints = candidateMints
+      .filter((m) => !hygieneMetadataByMint[m])
+      .slice(0, 25);
+    if (metaLookupMints.length > 0) {
+      const multiMeta = await getTokensMultiMetadata(metaLookupMints).catch(() => ({}));
+      for (const [m, meta] of Object.entries(
+        multiMeta as Record<string, { symbol?: string; name?: string; imageUrl?: string | null }>
+      )) {
+        hygieneMetadataByMint[m] = {
+          symbol: meta.symbol || null,
+          name: meta.name || null,
+          imageUrl: meta.imageUrl || null,
+        };
+      }
+    }
+
     let hygiene = initialHygiene;
     if (hygiene && (hygiene.closeableAccounts.length > 0 || hygiene.approvals.length > 0)) {
       const uniqueMints = Array.from(
@@ -120,11 +192,19 @@ export async function GET(req: Request) {
         ])
       ).slice(0, 25);
 
-      const metaMap =
-        uniqueMints.length > 0
-          ? await getTokensMultiMetadata(uniqueMints).catch(() => ({}))
-          : {};
-      const scannedMetaByMint = new Map(items.map((item) => [item.mint, item] as const));
+      const missingMeta = uniqueMints.filter((m) => !hygieneMetadataByMint[m]);
+      if (missingMeta.length > 0) {
+        const extraMeta = await getTokensMultiMetadata(missingMeta).catch(() => ({}));
+        for (const [m, meta] of Object.entries(
+          extraMeta as Record<string, { symbol?: string; name?: string; imageUrl?: string | null }>
+        )) {
+          hygieneMetadataByMint[m] = {
+            symbol: meta.symbol || null,
+            name: meta.name || null,
+            imageUrl: meta.imageUrl || null,
+          };
+        }
+      }
 
       const enrich = <
         T extends {
@@ -136,13 +216,12 @@ export async function GET(req: Request) {
       >(
         row: T
       ): T => {
-        const scanned = scannedMetaByMint.get(row.mint);
-        const multi = (metaMap as Record<string, { symbol?: string; name?: string; imageUrl?: string | null }>)[row.mint];
+        const meta = hygieneMetadataByMint[row.mint];
         return {
           ...row,
-          symbol: row.symbol || scanned?.symbol || multi?.symbol || null,
-          name: row.name || scanned?.name || multi?.name || null,
-          imageUrl: row.imageUrl || scanned?.imageUrl || multi?.imageUrl || null,
+          symbol: row.symbol || meta?.symbol || null,
+          name: row.name || meta?.name || null,
+          imageUrl: row.imageUrl || meta?.imageUrl || null,
         };
       };
 
@@ -166,6 +245,8 @@ export async function GET(req: Request) {
       items,
       hygiene,
       hygieneError,
+      hygieneCandidateMints: candidateMints,
+      hygieneMetadataByMint,
     };
 
     return NextResponse.json(payload, {

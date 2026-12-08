@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   chunkHygieneTargets,
+  extractWalletTokenHintsFromTransactions,
   parseWalletHygieneAccounts,
   type RawParsedTokenAccount,
 } from "../src/lib/wallet-hygiene.ts";
@@ -170,4 +171,39 @@ test("chunkHygieneTargets splits arrays into bounded instruction batches", () =>
   assert.equal(batches[0].length, 12);
   assert.equal(batches[1].length, 12);
   assert.equal(batches[2].length, 1);
+});
+
+test("extractWalletTokenHintsFromTransactions extracts owner-filtered mints and ATA pubkeys", () => {
+  const txList = [
+    {
+      transaction: {
+        message: {
+          accountKeys: [
+            { pubkey: OWNER },
+            "AtaEmpty11111111111111111111111111111111111",
+            { pubkey: "AtaOtherOwner222222222222222222222222222222" },
+          ],
+        },
+      },
+      meta: {
+        preTokenBalances: [
+          {
+            accountIndex: 1,
+            mint: "MintDiscovered1111111111111111111111111111",
+            owner: OWNER,
+          },
+          {
+            accountIndex: 2,
+            mint: "MintIgnoredOtherOwner222222222222222222222",
+            owner: OTHER_CLOSE_AUTH,
+          },
+        ],
+        postTokenBalances: [],
+      },
+    },
+  ];
+
+  const hints = extractWalletTokenHintsFromTransactions(OWNER, txList);
+  assert.deepEqual(hints.mints, ["MintDiscovered1111111111111111111111111111"]);
+  assert.deepEqual(hints.tokenAccounts, ["AtaEmpty11111111111111111111111111111111111"]);
 });

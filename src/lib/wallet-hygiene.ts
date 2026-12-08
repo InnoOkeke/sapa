@@ -36,6 +36,7 @@ export interface WalletHygieneSummary {
   skippedUncloseableEmptyCount: number;
   approvals: TokenApprovalItem[];
   activeApprovalCount: number;
+  scanSource?: "indexed_rpc" | "publicnode_discovery";
 }
 
 export interface RawParsedTokenAccount {
@@ -249,4 +250,57 @@ export function chunkHygieneTargets<T>(items: T[], maxPerTx = 12): T[][] {
     chunks.push(items.slice(i, i + size));
   }
   return chunks;
+}
+
+/**
+ * Extracts unique mints and owner-owned token account pubkeys from Solana
+ * jsonParsed `getTransaction` responses (no indexed RPC required).
+ */
+export function extractWalletTokenHintsFromTransactions(
+  ownerAddress: string,
+  transactions: unknown[]
+): { mints: string[]; tokenAccounts: string[] } {
+  const mintSet = new Set<string>();
+  const tokenAccountSet = new Set<string>();
+
+  for (const tx of transactions) {
+    if (!tx || typeof tx !== "object") continue;
+    const rec = tx as Record<string, unknown>;
+    const meta = rec.meta as Record<string, unknown> | undefined;
+    const transaction = rec.transaction as Record<string, unknown> | undefined;
+    const message = transaction?.message as Record<string, unknown> | undefined;
+    const accountKeys = Array.isArray(message?.accountKeys) ? message.accountKeys : [];
+
+    const pre = Array.isArray(meta?.preTokenBalances) ? meta.preTokenBalances : [];
+    const post = Array.isArray(meta?.postTokenBalances) ? meta.postTokenBalances : [];
+
+    for (const tb of [...pre, ...post]) {
+      if (!tb || typeof tb !== "object") continue;
+      const entry = tb as Record<string, unknown>;
+      if (entry.owner !== ownerAddress) continue;
+
+      if (typeof entry.mint === "string" && entry.mint.trim().length >= 32) {
+        mintSet.add(entry.mint.trim());
+      }
+
+      if (typeof entry.accountIndex === "number" && entry.accountIndex >= 0) {
+        const keyEntry = accountKeys[entry.accountIndex];
+        let pubkey: string | null = null;
+        if (typeof keyEntry === "string") {
+          pubkey = keyEntry.trim();
+        } else if (keyEntry && typeof keyEntry === "object") {
+          const pk = (keyEntry as { pubkey?: unknown }).pubkey;
+          if (typeof pk === "string") pubkey = pk.trim();
+        }
+        if (pubkey && pubkey.length >= 32) {
+          tokenAccountSet.add(pubkey);
+        }
+      }
+    }
+  }
+
+  return {
+    mints: Array.from(mintSet),
+    tokenAccounts: Array.from(tokenAccountSet),
+  };
 }
