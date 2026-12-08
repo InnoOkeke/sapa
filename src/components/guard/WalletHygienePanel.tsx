@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
+import { WsolWrapUnwrapCard } from "@/components/swap/WsolWrapUnwrapCard";
 import { signAndSendBase64Transaction } from "@/lib/client-solana";
 import {
   buildWalletHygieneTxInBrowser,
@@ -611,6 +612,12 @@ export function WalletHygienePanel({
           )}
         </section>
       </div>
+
+      <WsolWrapUnwrapCard
+        onSuccess={() => {
+          onActionComplete?.();
+        }}
+      />
 
       {hygiene.scanSource === "publicnode_discovery" && (
         <p className="px-1 text-[11px] text-[#655F56]">

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  WSOL_WRAP_RESERVE_SOL,
   chunkHygieneTargets,
+  computeWrapSolPlan,
   extractWalletTokenHintsFromTransactions,
   parseWalletHygieneAccounts,
   type RawParsedTokenAccount,
@@ -206,4 +208,67 @@ test("extractWalletTokenHintsFromTransactions extracts owner-filtered mints and 
   const hints = extractWalletTokenHintsFromTransactions(OWNER, txList);
   assert.deepEqual(hints.mints, ["MintDiscovered1111111111111111111111111111"]);
   assert.deepEqual(hints.tokenAccounts, ["AtaEmpty11111111111111111111111111111111111"]);
+});
+
+test("computeWrapSolPlan reserves 0.005 SOL for new ATA vs 0.0025 SOL for existing ATA and computes exact lamports", () => {
+  assert.equal(WSOL_WRAP_RESERVE_SOL, 0.005);
+
+  const newAtaPlan = computeWrapSolPlan({
+    amountSol: 0.25,
+    nativeSolBalance: 1,
+    hasExistingWsolAta: false,
+  });
+  assert.equal(newAtaPlan.valid, true);
+  assert.equal(newAtaPlan.lamports, 250_000_000);
+  assert.equal(newAtaPlan.reserveSol, 0.005);
+  assert.equal(newAtaPlan.maxWrappableSol, 0.995);
+  assert.equal(newAtaPlan.error, null);
+
+  const existingAtaPlan = computeWrapSolPlan({
+    amountSol: "0.9975",
+    nativeSolBalance: 1,
+    hasExistingWsolAta: true,
+  });
+  assert.equal(existingAtaPlan.valid, true);
+  assert.equal(existingAtaPlan.lamports, 997_500_000);
+  assert.equal(existingAtaPlan.reserveSol, 0.0025);
+  assert.equal(existingAtaPlan.maxWrappableSol, 0.9975);
+  assert.equal(existingAtaPlan.error, null);
+});
+
+test("computeWrapSolPlan rejects invalid, zero, and over-reserve wrap amounts", () => {
+  const zeroPlan = computeWrapSolPlan({
+    amountSol: 0,
+    nativeSolBalance: 2,
+    hasExistingWsolAta: true,
+  });
+  assert.equal(zeroPlan.valid, false);
+  assert.equal(zeroPlan.lamports, 0);
+  assert.ok(zeroPlan.error);
+
+  const nanPlan = computeWrapSolPlan({
+    amountSol: "abc",
+    nativeSolBalance: 2,
+    hasExistingWsolAta: false,
+  });
+  assert.equal(nanPlan.valid, false);
+  assert.ok(nanPlan.error);
+
+  const exceedPlan = computeWrapSolPlan({
+    amountSol: 0.996,
+    nativeSolBalance: 1,
+    hasExistingWsolAta: false,
+  });
+  assert.equal(exceedPlan.valid, false);
+  assert.equal(exceedPlan.lamports, 0);
+  assert.match(exceedPlan.error ?? "", /0\.9950/);
+
+  const tinyBalancePlan = computeWrapSolPlan({
+    amountSol: 0.001,
+    nativeSolBalance: 0.002,
+    hasExistingWsolAta: false,
+  });
+  assert.equal(tinyBalancePlan.valid, false);
+  assert.equal(tinyBalancePlan.maxWrappableSol, 0);
+  assert.match(tinyBalancePlan.error ?? "", /Insufficient SOL/);
 });

@@ -243,6 +243,87 @@ export function parseWalletHygieneAccounts(params: {
 /**
  * Splits targets into safe Solana transaction instruction batches.
  */
+export const WSOL_WRAP_RESERVE_SOL = 0.005;
+export const WSOL_EXISTING_ATA_RESERVE_SOL = 0.0025;
+
+export interface WrapSolPlanInput {
+  amountSol: number | string;
+  nativeSolBalance: number;
+  hasExistingWsolAta: boolean;
+}
+
+export interface WrapSolPlanResult {
+  valid: boolean;
+  lamports: number;
+  maxWrappableSol: number;
+  reserveSol: number;
+  error: string | null;
+}
+
+export function computeWrapSolPlan({
+  amountSol,
+  nativeSolBalance,
+  hasExistingWsolAta,
+}: WrapSolPlanInput): WrapSolPlanResult {
+  const reserveSol = hasExistingWsolAta
+    ? WSOL_EXISTING_ATA_RESERVE_SOL
+    : WSOL_WRAP_RESERVE_SOL;
+  const reserveLamports = Math.round(reserveSol * LAMPORTS_PER_SOL);
+  const nativeLamports =
+    Number.isFinite(nativeSolBalance) && nativeSolBalance > 0
+      ? Math.floor(nativeSolBalance * LAMPORTS_PER_SOL)
+      : 0;
+  const maxWrappableLamports = Math.max(0, nativeLamports - reserveLamports);
+  const maxWrappableSol = maxWrappableLamports / LAMPORTS_PER_SOL;
+
+  const parsedAmount =
+    typeof amountSol === "number"
+      ? amountSol
+      : Number(String(amountSol).trim());
+
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    return {
+      valid: false,
+      lamports: 0,
+      maxWrappableSol,
+      reserveSol,
+      error: "Enter a positive SOL amount to wrap.",
+    };
+  }
+
+  const lamports = Math.round(parsedAmount * LAMPORTS_PER_SOL);
+  if (!Number.isFinite(lamports) || lamports <= 0) {
+    return {
+      valid: false,
+      lamports: 0,
+      maxWrappableSol,
+      reserveSol,
+      error: "Amount is smaller than 1 lamport.",
+    };
+  }
+
+  if (lamports > maxWrappableLamports) {
+    return {
+      valid: false,
+      lamports: 0,
+      maxWrappableSol,
+      reserveSol,
+      error:
+        maxWrappableLamports <= 0
+          ? `Insufficient SOL: keep at least ${reserveSol} SOL for network fees${hasExistingWsolAta ? "" : " & WSOL ATA rent"}.`
+          : `Exceeds max wrappable ${maxWrappableSol.toFixed(4)} SOL (reserving ${reserveSol} SOL for fees${hasExistingWsolAta ? "" : " & ATA rent"}).`,
+    };
+  }
+
+  return {
+    valid: true,
+    lamports,
+    maxWrappableSol,
+    reserveSol,
+    error: null,
+  };
+}
+
 export function chunkHygieneTargets<T>(items: T[], maxPerTx = 12): T[][] {
   const size = Math.max(1, Math.trunc(maxPerTx));
   const chunks: T[][] = [];

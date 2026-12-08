@@ -1,11 +1,14 @@
 import {
+  NATIVE_MINT,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountIdempotentInstruction,
   createCloseAccountInstruction,
   createRevokeInstruction,
+  createSyncNativeInstruction,
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
-import { PublicKey, Transaction } from "@solana/web3.js";
+import { PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import {
   LAMPORTS_PER_SOL,
   extractWalletTokenHintsFromTransactions,
@@ -15,6 +18,209 @@ import {
   type TokenProgramKind,
   type WalletHygieneSummary,
 } from "@/lib/wallet-hygiene";
+
+export interface WsolAccountState {
+  walletAddress: string;
+  wsolAta: string;
+  nativeSolBalance: number;
+  wsolBalance: number;
+  wsolRentSol: number;
+  hasWsolAta: boolean;
+}
+
+interface ParsedMultipleAccountsResponse {
+  value?: Array<{
+    lamports?: number;
+    data?: {
+      parsed?: {
+        info?: {
+          tokenAmount?: {
+            amount?: string;
+            uiAmount?: number | null;
+          };
+        };
+      };
+    };
+  } | null>;
+}
+
+interface LatestBlockhashResponse {
+  value?: {
+    blockhash?: string;
+    lastValidBlockHeight?: number;
+  };
+}
+
+export async function getWsolAccountStateInBrowser(
+  walletAddress: string,
+): Promise<WsolAccountState> {
+  const owner = new PublicKey(walletAddress);
+  const wsolAta = getAssociatedTokenAddressSync(
+    NATIVE_MINT,
+    owner,
+    false,
+    TOKEN_PROGRAM_ID,
+  );
+  const wsolAtaAddress = wsolAta.toBase58();
+  const rpcUrl = getClientSolanaRpcUrl();
+
+  const res = await clientRpcPost<ParsedMultipleAccountsResponse>(
+    rpcUrl,
+    "getMultipleAccounts",
+    [
+      [owner.toBase58(), wsolAtaAddress],
+      { encoding: "jsonParsed", commitment: "confirmed" },
+    ],
+  );
+
+  const ownerInfo = res.value?.[0] ?? null;
+  const ataInfo = res.value?.[1] ?? null;
+
+  const nativeLamports = ownerInfo?.lamports ?? 0;
+  const wsolTokenRaw = Number(
+    ataInfo?.data?.parsed?.info?.tokenAmount?.amount ?? 0,
+  );
+  const wsolLamports = Number.isFinite(wsolTokenRaw) ? wsolTokenRaw : 0;
+  const ataTotalLamports = ataInfo?.lamports ?? 0;
+  const rentLamports = ataInfo
+    ? Math.max(0, ataTotalLamports - wsolLamports)
+    : 0;
+
+  return {
+    walletAddress: owner.toBase58(),
+    wsolAta: wsolAtaAddress,
+    nativeSolBalance: nativeLamports / LAMPORTS_PER_SOL,
+    wsolBalance: wsolLamports / LAMPORTS_PER_SOL,
+    wsolRentSol: rentLamports / LAMPORTS_PER_SOL,
+    hasWsolAta: ataInfo !== null,
+  };
+}
+
+export interface BuiltWsolTxResult {
+  transactionBase64: string;
+  blockhash: string;
+  lastValidBlockHeight: number;
+  wsolAta: string;
+}
+
+export async function buildWrapSolTxInBrowser(input: {
+  walletAddress: string;
+  lamports: number;
+}): Promise<BuiltWsolTxResult> {
+  const lamports = Math.trunc(input.lamports);
+  if (!Number.isFinite(lamports) || lamports <= 0) {
+    throw new Error("Wrap amount must be greater than 0 lamports.");
+  }
+
+  const owner = new PublicKey(input.walletAddress);
+  const wsolAta = getAssociatedTokenAddressSync(
+    NATIVE_MINT,
+    owner,
+    false,
+    TOKEN_PROGRAM_ID,
+  );
+  const rpcUrl = getClientSolanaRpcUrl();
+  const bh = await clientRpcPost<LatestBlockhashResponse>(
+    rpcUrl,
+    "getLatestBlockhash",
+    [{ commitment: "confirmed" }],
+  );
+  const blockhash = bh.value?.blockhash;
+  const lastValidBlockHeight = bh.value?.lastValidBlockHeight;
+  if (!blockhash || typeof lastValidBlockHeight !== "number") {
+    throw new Error("Unable to fetch recent blockhash from Solana RPC.");
+  }
+
+  const tx = new Transaction();
+  tx.feePayer = owner;
+  tx.recentBlockhash = blockhash;
+  tx.add(
+    createAssociatedTokenAccountIdempotentInstruction(
+      owner,
+      wsolAta,
+      owner,
+      NATIVE_MINT,
+      TOKEN_PROGRAM_ID,
+    ),
+    SystemProgram.transfer({
+      fromPubkey: owner,
+      toPubkey: wsolAta,
+      lamports,
+    }),
+    createSyncNativeInstruction(wsolAta, TOKEN_PROGRAM_ID),
+  );
+
+  const serialized = tx.serialize({
+    requireAllSignatures: false,
+    verifySignatures: false,
+  });
+
+  return {
+    transactionBase64: uint8ArrayToBase64(serialized),
+    blockhash,
+    lastValidBlockHeight,
+    wsolAta: wsolAta.toBase58(),
+  };
+}
+
+export async function buildUnwrapWsolTxInBrowser(input: {
+  walletAddress: string;
+}): Promise<BuiltWsolTxResult> {
+  const owner = new PublicKey(input.walletAddress);
+  const wsolAta = getAssociatedTokenAddressSync(
+    NATIVE_MINT,
+    owner,
+    false,
+    TOKEN_PROGRAM_ID,
+  );
+  const wsolAtaAddress = wsolAta.toBase58();
+  const rpcUrl = getClientSolanaRpcUrl();
+
+  const acct = await clientRpcPost<ParsedMultipleAccountsResponse>(
+    rpcUrl,
+    "getMultipleAccounts",
+    [[wsolAtaAddress], { encoding: "jsonParsed", commitment: "confirmed" }],
+  );
+  if (!acct.value?.[0]) {
+    throw new Error("No Wrapped SOL (WSOL) token account found to unwrap.");
+  }
+
+  const bh = await clientRpcPost<LatestBlockhashResponse>(
+    rpcUrl,
+    "getLatestBlockhash",
+    [{ commitment: "confirmed" }],
+  );
+  const blockhash = bh.value?.blockhash;
+  const lastValidBlockHeight = bh.value?.lastValidBlockHeight;
+  if (!blockhash || typeof lastValidBlockHeight !== "number") {
+    throw new Error("Unable to fetch recent blockhash from Solana RPC.");
+  }
+
+  const tx = new Transaction();
+  tx.feePayer = owner;
+  tx.recentBlockhash = blockhash;
+  tx.add(
+    createCloseAccountInstruction(
+      wsolAta,
+      owner,
+      owner,
+      [],
+      TOKEN_PROGRAM_ID,
+    ),
+  );
+
+  const serialized = tx.serialize({
+    requireAllSignatures: false,
+    verifySignatures: false,
+  });
+
+  return {
+    transactionBase64: uint8ArrayToBase64(serialized),
+    blockhash,
+    lastValidBlockHeight,
+    wsolAta: wsolAtaAddress,
+  };
+}
 
 const DEFAULT_CLIENT_PUBLICNODE_RPC = "https://solana-rpc.publicnode.com";
 const WSOL_MINT = "So11111111111111111111111111111111111111112";
