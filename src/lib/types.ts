@@ -2,6 +2,14 @@ import type { AssetSocialProfile } from "@/lib/asset-social";
 import type { FiatCurrencyCode } from "@/lib/currencies";
 import type { HoldingPnl } from "@/lib/portfolio-stats";
 import type { RwaProfile } from "@/lib/rwa-enrichment";
+import type { WalletHygieneSummary } from "@/lib/wallet-hygiene";
+
+export type {
+  CloseableTokenAccount,
+  TokenApprovalItem,
+  TokenProgramKind,
+  WalletHygieneSummary,
+} from "@/lib/wallet-hygiene";
 
 export type {
   AlertDirection,
@@ -213,6 +221,8 @@ export interface WalletShieldScanResponse {
   worsenedCount: number;
   overallStatus: ShieldVerdict;
   items: WalletShieldScanItem[];
+  hygiene?: WalletHygieneSummary | null;
+  hygieneError?: string | null;
 }
 
 export type TimeframeKey = "m5" | "h1" | "h6" | "h24";

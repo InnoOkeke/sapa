@@ -1,0 +1,445 @@
+"use client";
+
+import { useState } from "react";
+import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Coins,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  ShieldCheck,
+} from "lucide-react";
+import { signAndSendBase64Transaction } from "@/lib/client-solana";
+import { formatFiat, type FiatCurrencyCode } from "@/lib/currencies";
+import type { TokenProgramKind, WalletHygieneSummary } from "@/lib/types";
+import { cn, shortenAddress } from "@/lib/utils";
+import { chunkHygieneTargets } from "@/lib/wallet-hygiene";
+
+interface HygieneBuildResponse {
+  transactionBase64: string;
+  instructionCount: number;
+  lastValidBlockHeight: number;
+  estimatedSolReclaimed: number;
+  error?: string;
+}
+
+/**
+ * Interactive Wallet Hygiene cards inside Scan My Wallet:
+ * 1) Reclaim Rent SOL by closing empty 0-balance SPL / Token-2022 accounts.
+ * 2) Inspect & revoke active third-party delegated token approvals.
+ */
+export function WalletHygienePanel({
+  walletAddress,
+  hygiene,
+  solFiatPrice,
+  currency,
+  onActionComplete,
+}: {
+  walletAddress: string;
+  hygiene: WalletHygieneSummary;
+  solFiatPrice: number | null;
+  currency: FiatCurrencyCode;
+  onActionComplete: () => Promise<void> | void;
+}) {
+  const { connection } = useConnection();
+  const { sendTransaction, signTransaction, wallet } = useWallet();
+
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [txResult, setTxResult] = useState<{
+    signature: string;
+    confirmed: boolean;
+    message: string;
+  } | null>(null);
+
+  const executeHygiene = async (params: {
+    key: string;
+    action: "reclaim_sol" | "revoke_approvals";
+    targets: Array<{ tokenAccount: string; program: TokenProgramKind }>;
+    successLabel: string;
+  }) => {
+    if (busyKey) return;
+    setBusyKey(params.key);
+    setActionError(null);
+    setTxResult(null);
+
+    try {
+      const res = await fetch("/api/shield/wallet/hygiene", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          walletAddress,
+          action: params.action,
+          targets: params.targets,
+        }),
+      });
+      const json = (await res.json()) as HygieneBuildResponse;
+      if (!res.ok || !json.transactionBase64) {
+        throw new Error(json.error || "Could not prepare Solana transaction.");
+      }
+
+      const { signature, confirmed } = await signAndSendBase64Transaction({
+        transactionBase64: json.transactionBase64,
+        connection,
+        sendTransaction,
+        signTransaction,
+        lastValidBlockHeight: json.lastValidBlockHeight,
+        walletName: wallet?.adapter.name,
+        walletAddress,
+      });
+
+      const detailNote =
+        params.action === "reclaim_sol" && json.estimatedSolReclaimed > 0
+          ? `Reclaimed ~${json.estimatedSolReclaimed.toFixed(4)} SOL across ${json.instructionCount} account${json.instructionCount === 1 ? "" : "s"}.`
+          : `${params.successLabel} (${json.instructionCount} account${json.instructionCount === 1 ? "" : "s"}).`;
+
+      setTxResult({
+        signature,
+        confirmed,
+        message: detailNote,
+      });
+
+      await Promise.resolve(onActionComplete());
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Transaction cancelled or failed.");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const closeBatches = chunkHygieneTargets(hygiene.closeableAccounts, 12);
+  const firstCloseBatch = closeBatches[0] || [];
+  const firstCloseBatchSol = firstCloseBatch.reduce((acc, a) => acc + a.reclaimableSol, 0);
+
+  const revocableApprovals = hygiene.approvals.filter((a) => a.canRevoke);
+  const revokeBatches = chunkHygieneTargets(revocableApprovals, 12);
+  const firstRevokeBatch = revokeBatches[0] || [];
+
+  const totalFiatText =
+    solFiatPrice && solFiatPrice > 0 && hygiene.totalReclaimableSol > 0
+      ? formatFiat(hygiene.totalReclaimableSol * solFiatPrice, currency)
+      : null;
+
+  return (
+    <div className="space-y-3">
+      {actionError && (
+        <div className="flex items-start gap-2 rounded-2xl bg-[#F7E2E0] p-3.5 text-xs text-[#A62626]">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
+
+      {txResult && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#156141]/30 bg-[#E3F1E9]/70 px-4 py-3 text-xs text-[#156141]">
+          <div className="flex items-center gap-2 font-semibold">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>
+              {txResult.message} {txResult.confirmed ? "(Confirmed)" : "(Submitted)"}
+            </span>
+          </div>
+          <a
+            href={`https://solscan.io/tx/${txResult.signature}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-bold underline"
+          >
+            Solscan
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* Card 1: Reclaim Rent SOL */}
+        <section className="sapa-card flex flex-col justify-between space-y-4 p-5">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1B4332]">
+                <Coins className="h-4 w-4" />
+                Reclaim Rent SOL
+              </span>
+              <span
+                className={cn(
+                  "font-mono-num rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase",
+                  hygiene.closeableAccounts.length > 0
+                    ? "bg-[#E3F1E9] text-[#156141]"
+                    : "bg-[#EAE2D3] text-[#655F56]"
+                )}
+              >
+                {hygiene.closeableAccounts.length} empty
+              </span>
+            </div>
+
+            <div>
+              <p className="font-display font-mono-num text-2xl font-extrabold text-[#181613]">
+                +{hygiene.totalReclaimableSol.toFixed(5)} SOL
+                {totalFiatText && (
+                  <span className="ml-2 text-sm font-bold text-[#156141]">
+                    ({totalFiatText})
+                  </span>
+                )}
+              </p>
+              <p className="mt-1 text-xs text-[#655F56]">
+                {hygiene.closeableAccounts.length > 0
+                  ? `${hygiene.closeableAccounts.length} empty token account${hygiene.closeableAccounts.length === 1 ? "" : "s"} holding refundable Solana rent.`
+                  : "No 0-balance token accounts trapping SOL."}
+                {hygiene.skippedUncloseableEmptyCount > 0 &&
+                  ` (${hygiene.skippedUncloseableEmptyCount} locked/withheld skipped.)`}
+              </p>
+            </div>
+
+            {hygiene.closeableAccounts.length > 0 && (
+              <button
+                type="button"
+                disabled={Boolean(busyKey)}
+                onClick={() =>
+                  void executeHygiene({
+                    key: "reclaim-batch",
+                    action: "reclaim_sol",
+                    targets: firstCloseBatch.map((a) => ({
+                      tokenAccount: a.tokenAccount,
+                      program: a.program,
+                    })),
+                    successLabel: "Rent SOL reclaimed",
+                  })
+                }
+                className="sapa-btn-primary min-h-[40px] w-full px-4 py-2 text-xs disabled:opacity-50"
+              >
+                {busyKey === "reclaim-batch" ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Approve in Wallet...
+                  </>
+                ) : (
+                  <>
+                    <Coins className="h-3.5 w-3.5" />
+                    Reclaim +{firstCloseBatchSol.toFixed(4)} SOL ({firstCloseBatch.length} acct
+                    {firstCloseBatch.length === 1 ? "" : "s"})
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+
+          {hygiene.closeableAccounts.length > 0 ? (
+            <div className="space-y-2">
+              <div className="max-h-56 divide-y divide-[#E5DEC9]/70 overflow-y-auto rounded-2xl border border-[#E5DEC9] bg-[#FBF9F4]">
+                {hygiene.closeableAccounts.map((acc) => {
+                  const rowKey = `close:${acc.tokenAccount}`;
+                  return (
+                    <div
+                      key={acc.tokenAccount}
+                      className="flex items-center justify-between gap-2.5 px-3 py-2.5 text-xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        {acc.imageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={acc.imageUrl}
+                            alt={acc.symbol || acc.mint}
+                            className="h-7 w-7 shrink-0 rounded-full border border-[#E5DEC9] object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EAE2D3] text-[10px] font-bold text-[#181613]">
+                            {(acc.symbol || acc.mint).slice(0, 3)}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-bold text-[#181613]">
+                              {acc.symbol || shortenAddress(acc.mint, 4)}
+                            </span>
+                            <span className="rounded-full bg-[#EAE2D3] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#655F56]">
+                              {acc.program === "token-2022" ? "T22" : "SPL"}
+                            </span>
+                          </div>
+                          <p className="font-mono-num text-[10px] text-[#156141]">
+                            +{acc.reclaimableSol.toFixed(5)} SOL
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={Boolean(busyKey)}
+                        onClick={() =>
+                          void executeHygiene({
+                            key: rowKey,
+                            action: "reclaim_sol",
+                            targets: [
+                              {
+                                tokenAccount: acc.tokenAccount,
+                                program: acc.program,
+                              },
+                            ],
+                            successLabel: "Account closed",
+                          })
+                        }
+                        className="sapa-btn-secondary min-h-[30px] shrink-0 px-3 py-1 text-[11px] disabled:opacity-50"
+                      >
+                        {busyKey === rowKey ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          "Close"
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-[#655F56]">
+                Only 0-balance accounts are listed. Closing returns rent SOL directly to your
+                wallet and never touches held tokens.
+              </p>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 rounded-2xl border border-[#156141]/25 bg-[#E3F1E9]/45 px-3.5 py-3 text-xs font-semibold text-[#156141]">
+              <ShieldCheck className="h-4 w-4 shrink-0" />
+              All clean — zero empty token accounts locking your SOL.
+            </div>
+          )}
+        </section>
+
+        {/* Card 2: Active Token Approvals (Delegates) */}
+        <section className="sapa-card flex flex-col justify-between space-y-4 p-5">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1B4332]">
+                <KeyRound className="h-4 w-4" />
+                Token Approvals
+              </span>
+              <span
+                className={cn(
+                  "font-mono-num rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase",
+                  hygiene.activeApprovalCount > 0
+                    ? "bg-[#F8ECD6] text-[#9A5B13]"
+                    : "bg-[#E3F1E9] text-[#156141]"
+                )}
+              >
+                {hygiene.activeApprovalCount} active
+              </span>
+            </div>
+
+            <p className="text-xs leading-relaxed text-[#655F56]">
+              {hygiene.activeApprovalCount > 0
+                ? "Third-party spender addresses below still have delegated spending permission on these token accounts."
+                : "No active third-party token delegates detected across your SPL or Token-2022 accounts."}
+            </p>
+
+            {firstRevokeBatch.length > 1 && (
+              <button
+                type="button"
+                disabled={Boolean(busyKey)}
+                onClick={() =>
+                  void executeHygiene({
+                    key: "revoke-batch",
+                    action: "revoke_approvals",
+                    targets: firstRevokeBatch.map((a) => ({
+                      tokenAccount: a.tokenAccount,
+                      program: a.program,
+                    })),
+                    successLabel: "Approvals revoked",
+                  })
+                }
+                className="inline-flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#F7E2E0] px-4 py-2 text-xs font-bold text-[#A62626] transition hover:bg-[#A62626] hover:text-[#FBF9F4] disabled:opacity-50"
+              >
+                {busyKey === "revoke-batch" ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Approve in Wallet...
+                  </>
+                ) : (
+                  <>
+                    <KeyRound className="h-3.5 w-3.5" />
+                    Revoke All ({firstRevokeBatch.length})
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+
+          {hygiene.approvals.length > 0 ? (
+            <div className="max-h-56 divide-y divide-[#E5DEC9]/70 overflow-y-auto rounded-2xl border border-[#E5DEC9] bg-[#FBF9F4]">
+              {hygiene.approvals.map((app) => {
+                const rowKey = `revoke:${app.tokenAccount}`;
+                return (
+                  <div
+                    key={app.tokenAccount}
+                    className="flex items-center justify-between gap-2.5 px-3 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate font-bold text-[#181613]">
+                          {app.symbol || shortenAddress(app.mint, 4)}
+                        </span>
+                        {app.isUnlimited && (
+                          <span className="rounded-full bg-[#F7E2E0] px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-[#A62626]">
+                            Unlimited
+                          </span>
+                        )}
+                        <span className="rounded-full bg-[#EAE2D3] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#655F56]">
+                          {app.program === "token-2022" ? "T22" : "SPL"}
+                        </span>
+                      </div>
+                      <p className="font-mono-num mt-0.5 truncate text-[10px] text-[#655F56]">
+                        Spender:{" "}
+                        <a
+                          href={`https://solscan.io/account/${app.delegate}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-[#1B4332] underline"
+                        >
+                          {shortenAddress(app.delegate, 4)}
+                        </a>{" "}
+                        · Limit{" "}
+                        {app.isUnlimited
+                          ? "Unlimited"
+                          : app.delegatedUiAmount.toLocaleString("en-US", {
+                              maximumFractionDigits: 4,
+                            })}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!app.canRevoke || Boolean(busyKey)}
+                      onClick={() =>
+                        void executeHygiene({
+                          key: rowKey,
+                          action: "revoke_approvals",
+                          targets: [
+                            {
+                              tokenAccount: app.tokenAccount,
+                              program: app.program,
+                            },
+                          ],
+                          successLabel: "Approval revoked",
+                        })
+                      }
+                      className="inline-flex min-h-[30px] shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#F7E2E0] px-3 py-1 text-[11px] font-bold text-[#A62626] transition hover:bg-[#A62626] hover:text-[#FBF9F4] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {busyKey === rowKey ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : app.canRevoke ? (
+                        "Revoke"
+                      ) : (
+                        "Frozen"
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 rounded-2xl border border-[#156141]/25 bg-[#E3F1E9]/45 px-3.5 py-3 text-xs font-semibold text-[#156141]">
+              <ShieldCheck className="h-4 w-4 shrink-0" />
+              All clean — zero active token delegate approvals found.
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import { getTokenSafetyAudit } from "@/lib/server/coingecko";
+import { getTokenSafetyAudit, getTokensMultiMetadata } from "@/lib/server/coingecko";
 import { checkRateLimit, rateLimitResponse } from "@/lib/server/rate-limit";
 import { attachAndRecordShieldHistory } from "@/lib/server/shield-history";
 import {
   USDC_MINT,
   WSOL_MINT,
   getWalletBalances,
+  getWalletHygieneOnchain,
   isValidSolanaAddress,
 } from "@/lib/server/solana";
 import type {
@@ -44,7 +45,17 @@ export async function GET(req: Request) {
   }
 
   try {
-    const rawBalances = await getWalletBalances(address);
+    let hygieneError: string | null = null;
+    const [rawBalances, initialHygiene] = await Promise.all([
+      getWalletBalances(address),
+      getWalletHygieneOnchain(address).catch((err) => {
+        const rawMsg = err instanceof Error ? err.message : "Failed to query Solana token accounts.";
+        hygieneError = /blocked|personal token|403|429|Too Many Requests|API key/i.test(rawMsg)
+          ? "Current Solana RPC blocks indexed account scans. Set SOLANA_RPC_URL to a free indexed RPC (e.g. Helius, Alchemy, or QuickNode) to enable live Reclaim SOL & Token Approvals."
+          : rawMsg;
+        return null;
+      }),
+    ]);
     const baseAssets = rawBalances.filter((b) => BASE_SAFE_MINTS.has(b.mint));
     const candidates = rawBalances
       .filter((b) => !BASE_SAFE_MINTS.has(b.mint) && b.uiAmount > 0)
@@ -100,6 +111,48 @@ export async function GET(req: Request) {
     const overallStatus: ShieldVerdict =
       avoidCount > 0 ? "AVOID" : cautionCount > 0 ? "CAUTION" : "SAFE";
 
+    let hygiene = initialHygiene;
+    if (hygiene && (hygiene.closeableAccounts.length > 0 || hygiene.approvals.length > 0)) {
+      const uniqueMints = Array.from(
+        new Set([
+          ...hygiene.closeableAccounts.map((a) => a.mint),
+          ...hygiene.approvals.map((a) => a.mint),
+        ])
+      ).slice(0, 25);
+
+      const metaMap =
+        uniqueMints.length > 0
+          ? await getTokensMultiMetadata(uniqueMints).catch(() => ({}))
+          : {};
+      const scannedMetaByMint = new Map(items.map((item) => [item.mint, item] as const));
+
+      const enrich = <
+        T extends {
+          mint: string;
+          symbol: string | null;
+          name: string | null;
+          imageUrl: string | null;
+        },
+      >(
+        row: T
+      ): T => {
+        const scanned = scannedMetaByMint.get(row.mint);
+        const multi = (metaMap as Record<string, { symbol?: string; name?: string; imageUrl?: string | null }>)[row.mint];
+        return {
+          ...row,
+          symbol: row.symbol || scanned?.symbol || multi?.symbol || null,
+          name: row.name || scanned?.name || multi?.name || null,
+          imageUrl: row.imageUrl || scanned?.imageUrl || multi?.imageUrl || null,
+        };
+      };
+
+      hygiene = {
+        ...hygiene,
+        closeableAccounts: hygiene.closeableAccounts.map(enrich),
+        approvals: hygiene.approvals.map(enrich),
+      };
+    }
+
     const payload: WalletShieldScanResponse = {
       walletAddress: address,
       scannedAt: new Date().toISOString(),
@@ -111,6 +164,8 @@ export async function GET(req: Request) {
       worsenedCount,
       overallStatus,
       items,
+      hygiene,
+      hygieneError,
     };
 
     return NextResponse.json(payload, {

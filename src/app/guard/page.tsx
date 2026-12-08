@@ -21,6 +21,7 @@ import {
   Zap,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { WalletHygienePanel } from "@/components/guard/WalletHygienePanel";
 import { useCurrency } from "@/components/providers/CurrencyProvider";
 import { ShieldGatedSapaSwap } from "@/components/swap/ShieldGatedSapaSwap";
 import { formatCompactUsd, formatTokenPrice } from "@/lib/currencies";
@@ -225,7 +226,7 @@ function GuardInner() {
                 </p>
                 <p className="text-xs text-[#655F56]">
                   SAPA scans your held SPL tokens for honeypot sell routes, freeze/mint
-                  authorities, thin liquidity, and risk changes over time.
+                  authorities, trapped rent SOL in empty accounts, and active spender approvals.
                 </p>
               </div>
             ) : (
@@ -295,6 +296,25 @@ function GuardInner() {
                         </p>
                       </div>
                     </div>
+
+                    {walletScan.hygiene ? (
+                      <WalletHygienePanel
+                        walletAddress={walletAddress}
+                        hygiene={walletScan.hygiene}
+                        solFiatPrice={rates?.solFiat[currency] ?? null}
+                        currency={currency}
+                        onActionComplete={() => runWalletScan(walletAddress)}
+                      />
+                    ) : walletScan.hygieneError ? (
+                      <div className="sapa-card-soft space-y-1.5 border-[#9A5B13]/25 bg-[#F8ECD6]/55 p-4 text-xs">
+                        <p className="font-bold text-[#181613]">
+                          Reclaim Rent SOL &amp; Token Approvals
+                        </p>
+                        <p className="leading-relaxed text-[#655F56]">
+                          {walletScan.hygieneError}
+                        </p>
+                      </div>
+                    ) : null}
 
                     {walletScan.items.length === 0 ? (
                       <div className="sapa-card-soft p-6 text-xs text-[#655F56]">
