@@ -9,6 +9,8 @@ import {
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
+import { OnchainIntelCards } from "@/components/markets/OnchainIntelCards";
+import type { FiatCurrencyCode } from "@/lib/currencies";
 import type { AssetDetailResponse } from "@/lib/types";
 import { cn, formatCompactAge } from "@/lib/utils";
 
@@ -28,9 +30,18 @@ function SmallPctBadge({ pct, label }: { pct: number | null | undefined; label: 
   );
 }
 
-export function AssetAnalysisTab({ detail }: { detail: AssetDetailResponse }) {
+export function AssetAnalysisTab({
+  detail,
+  currency,
+  fx,
+}: {
+  detail: AssetDetailResponse;
+  currency: FiatCurrencyCode;
+  fx: number;
+}) {
   return (
-    <section className="sapa-card space-y-4 p-5 sm:p-6">
+    <div className="space-y-5">
+      <section className="sapa-card space-y-4 p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#1B4332]">
           <Sparkles className="h-4 w-4" />
@@ -118,7 +129,17 @@ export function AssetAnalysisTab({ detail }: { detail: AssetDetailResponse }) {
           </div>
         </div>
       )}
-    </section>
+      </section>
+
+      {detail.kind === "token" && (
+        <OnchainIntelCards
+          mint={detail.mint}
+          symbol={detail.symbol}
+          currency={currency}
+          fx={fx}
+        />
+      )}
+    </div>
   );
 }
 

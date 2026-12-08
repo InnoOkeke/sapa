@@ -10,6 +10,8 @@ export async function GET(req: Request) {
       ? "top_traded"
       : rawMode === "new_pools"
       ? "new_pools"
+      : rawMode === "safe_gems"
+      ? "safe_gems"
       : "trending";
 
   try {

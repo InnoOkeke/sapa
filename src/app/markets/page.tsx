@@ -54,7 +54,7 @@ import type {
 import { cn, formatCompactAge } from "@/lib/utils";
 
 type MarketTab = "watchlist" | "tokens" | "stocks" | "commodities";
-type TokenMode = "trending" | "top_traded" | "new_pools";
+type TokenMode = "trending" | "top_traded" | "new_pools" | "safe_gems";
 type StockClassFilter = "all" | "equity" | "etf";
 type CommodityIssuerFilter = "all" | "ondo" | "xstocks";
 
@@ -629,6 +629,7 @@ function MarketsInner() {
                     ["trending", "Trending"],
                     ["top_traded", "Top Traded"],
                     ["new_pools", "New Pools"],
+                    ["safe_gems", "Safe Gems"],
                   ] as const
                 ).map(([m, label]) => (
                   <button
@@ -643,6 +644,7 @@ function MarketsInner() {
                     )}
                   >
                     {m === "new_pools" && <Sparkles className="h-3 w-3" />}
+                    {m === "safe_gems" && <ShieldCheck className="h-3 w-3 text-[#156141]" />}
                     {label}
                   </button>
                 ))}
@@ -920,6 +922,15 @@ function MarketsInner() {
                 <span>
                   Freshly launched Solana pools via CoinGecko. Tap any token to inspect SAPA
                   Shield before swapping.
+                </span>
+              </div>
+            )}
+            {tokenMode === "safe_gems" && (
+              <div className="flex items-center gap-2 border-b border-[#E5DEC9] bg-[#E3F1E9]/70 px-3 py-2 text-[11px] font-semibold text-[#156141] sm:px-5">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  CoinGecko Megafilter: Solana pools with GT Score &ge; 75, Liquidity &ge;
+                  $50K, and 24h Volume &ge; $25K.
                 </span>
               </div>
             )}

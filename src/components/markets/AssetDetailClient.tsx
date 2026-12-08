@@ -858,7 +858,9 @@ export function AssetDetailClient({ mint }: { mint: string }) {
                   )}
 
                   {/* TAB 3: ANALYSIS */}
-                  {effectiveTab === "analysis" && <AssetAnalysisTab detail={detail} />}
+                  {effectiveTab === "analysis" && (
+                    <AssetAnalysisTab detail={detail} currency={currency} fx={fx} />
+                  )}
 
                   {/* TAB 4: NEWS */}
                   {effectiveTab === "news" && <AssetNewsTab detail={detail} />}

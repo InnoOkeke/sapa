@@ -1,4 +1,9 @@
 import { SUPPORTED_CURRENCIES, type FiatCurrencyCode } from "@/lib/currencies";
+import {
+  parseHoldersChartPayload,
+  parseTopTradersPayload,
+  type TokenOnchainIntelResponse,
+} from "@/lib/onchain-intel";
 import { parseWalletPnlPayload, type HoldingPnl } from "@/lib/portfolio-stats";
 import { cachedFetch, cachedFetchWithMeta, type CacheStatus } from "@/lib/server/cache";
 import { simulateRoundTripSellability } from "@/lib/server/jupiter";
@@ -1003,7 +1008,7 @@ export async function getCryptoNews(perPage = 8): Promise<NewsArticle[]> {
 }
 
 export async function getSolanaMarketTokensCached(
-  mode: "trending" | "top_traded" | "new_pools"
+  mode: "trending" | "top_traded" | "new_pools" | "safe_gems"
 ): Promise<{
   data: MarketTokenItem[];
   cacheStatus: CacheStatus;
@@ -1059,6 +1064,8 @@ export async function getSolanaMarketTokensCached(
           ? "/onchain/networks/solana/pools?include=base_token&sort=h24_volume_usd_desc&page=1"
           : mode === "new_pools"
           ? "/onchain/networks/solana/new_pools?include=base_token&page=1"
+          : mode === "safe_gems"
+          ? "/onchain/pools/megafilter?networks=solana&checks=good_gt_score&reserve_in_usd_min=50000&h24_volume_usd_min=25000&sort=h24_volume_usd_desc&include=base_token&page=1"
           : "/onchain/networks/solana/trending_pools?include=base_token&page=1";
 
       const resp = await rawCgFetch<PoolsResp>(endpoint);
@@ -1142,7 +1149,7 @@ export async function getSolanaMarketTokensCached(
  * Fetch live trending or top-traded Solana DEX pools with multi-timeframe price changes and volumes.
  */
 export async function getSolanaMarketTokens(
-  mode: "trending" | "top_traded" | "new_pools"
+  mode: "trending" | "top_traded" | "new_pools" | "safe_gems"
 ): Promise<MarketTokenItem[]> {
   const { data } = await getSolanaMarketTokensCached(mode);
   return data;
@@ -2076,6 +2083,43 @@ export async function getAssetChartCached(
         startPriceUsd,
         endPriceUsd,
         updatedAt: new Date().toISOString(),
+      };
+    }
+  );
+
+  return { data: value, cacheStatus };
+}
+
+/**
+ * Fetch CoinGecko Analyst-plan 30D holder growth chart & smart-money top traders for a Solana mint.
+ */
+export async function getTokenOnchainIntelCached(mint: string): Promise<{
+  data: TokenOnchainIntelResponse;
+  cacheStatus: CacheStatus;
+}> {
+  const { value, cacheStatus } = await cachedFetchWithMeta<TokenOnchainIntelResponse>(
+    `sapa:onchain-intel:v1:${mint}`,
+    300,
+    async () => {
+      const [holdersRes, tradersRes] = await Promise.allSettled([
+        cgFetch<unknown>(`/onchain/networks/solana/tokens/${mint}/holders_chart?days=30`, 300),
+        cgFetch<unknown>(`/onchain/networks/solana/tokens/${mint}/top_traders?traders=10`, 300),
+      ]);
+
+      const holderGrowth =
+        holdersRes.status === "fulfilled"
+          ? parseHoldersChartPayload(holdersRes.value)
+          : parseHoldersChartPayload(null);
+      const smartMoney =
+        tradersRes.status === "fulfilled"
+          ? parseTopTradersPayload(tradersRes.value, 8)
+          : parseTopTradersPayload(null, 8);
+
+      return {
+        mint,
+        updatedAt: new Date().toISOString(),
+        holderGrowth,
+        smartMoney,
       };
     }
   );

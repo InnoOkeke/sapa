@@ -8,6 +8,13 @@ export type {
   TelegramLinkSummary,
 } from "@/lib/alerts";
 export type {
+  HolderChartPoint,
+  HolderGrowthSummary,
+  SmartMoneySummary,
+  TokenOnchainIntelResponse,
+  TopTraderRow,
+} from "@/lib/onchain-intel";
+export type {
   HoldingPnl,
   PortfolioHistoryPoint,
   PortfolioHistoryRange,
