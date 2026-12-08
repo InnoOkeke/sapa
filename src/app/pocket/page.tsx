@@ -48,10 +48,10 @@ export default function PocketPage() {
   const [swaps, setSwaps] = useState<SwapReceiptItem[]>([]);
   const [verifyingSig, setVerifyingSig] = useState<string | null>(null);
   const [news, setNews] = useState<NewsArticle[]>(
-    () => readClientCache<NewsArticle[]>("pocket:news") || []
+    () => readClientCache<NewsArticle[]>("pocket:news:v2") || []
   );
   const [loading, setLoading] = useState(false);
-  const [loadingNews, setLoadingNews] = useState(() => !readClientCache("pocket:news"));
+  const [loadingNews, setLoadingNews] = useState(() => !readClientCache("pocket:news:v2"));
   const [error, setError] = useState<string | null>(null);
 
   const activeAddress = connected && publicKey ? publicKey.toBase58() : "";
@@ -114,14 +114,14 @@ export default function PocketPage() {
   }, [activeAddress, loadData]);
 
   useEffect(() => {
-    if (readClientCache("pocket:news")) return;
+    if (readClientCache("pocket:news:v2")) return;
     let cancelled = false;
     fetch("/api/news?perPage=6")
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { articles?: NewsArticle[] } | null) => {
         if (!cancelled && data?.articles) {
           setNews(data.articles);
-          writeClientCache("pocket:news", data.articles, 300_000);
+          writeClientCache("pocket:news:v2", data.articles, 300_000);
         }
       })
       .catch(() => {})

@@ -1,4 +1,5 @@
 import { SUPPORTED_CURRENCIES, type FiatCurrencyCode } from "@/lib/currencies";
+import { filterCleanEnglishNews } from "@/lib/news-filter";
 import {
   parseHoldersChartPayload,
   parseTopTradersPayload,
@@ -964,7 +965,7 @@ export async function getCryptoNewsCached(perPage = 8): Promise<{
 }> {
   const limit = Math.min(20, Math.max(1, perPage));
   const { value, cacheStatus } = await cachedFetchWithMeta<NewsArticle[]>(
-    `sapa:news:v1:${limit}`,
+    `sapa:news:v3:${limit}`,
     600,
     async () => {
       interface RawNewsRow {
@@ -977,12 +978,20 @@ export async function getCryptoNewsCached(perPage = 8): Promise<{
         related_coin_ids?: string[];
       }
 
-      const raw = await rawCgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>(
-        `/news?per_page=${limit}`
-      );
-      const rows = Array.isArray(raw) ? raw : raw.data || [];
+      const [page1Raw, page2Raw] = await Promise.all([
+        rawCgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>("/news?per_page=20&page=1"),
+        limit > 6
+          ? rawCgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>("/news?per_page=20&page=2").catch(
+              () => [] as RawNewsRow[]
+            )
+          : Promise.resolve([] as RawNewsRow[]),
+      ]);
+      const rows = [
+        ...(Array.isArray(page1Raw) ? page1Raw : page1Raw.data || []),
+        ...(Array.isArray(page2Raw) ? page2Raw : page2Raw.data || []),
+      ];
 
-      return rows
+      const mapped: NewsArticle[] = rows
         .filter((r) => r.title && r.url)
         .map((r, idx) => ({
           id: `${r.posted_at || idx}-${r.title!.slice(0, 24)}`,
@@ -994,6 +1003,29 @@ export async function getCryptoNewsCached(perPage = 8): Promise<{
           postedAt: r.posted_at || new Date().toISOString(),
           relatedCoinIds: Array.isArray(r.related_coin_ids) ? r.related_coin_ids : [],
         }));
+
+      let cleaned = filterCleanEnglishNews(mapped, limit);
+      if (cleaned.length < limit && limit <= 6) {
+        const extraRaw = await rawCgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>(
+          "/news?per_page=20&page=2"
+        ).catch(() => [] as RawNewsRow[]);
+        const extraRows = Array.isArray(extraRaw) ? extraRaw : extraRaw.data || [];
+        const extraMapped: NewsArticle[] = extraRows
+          .filter((r) => r.title && r.url)
+          .map((r, idx) => ({
+            id: `${r.posted_at || idx}-p2-${r.title!.slice(0, 24)}`,
+            title: r.title!,
+            url: r.url!,
+            imageUrl: r.image || null,
+            author: r.author || null,
+            sourceName: r.source_name || "CoinGecko News",
+            postedAt: r.posted_at || new Date().toISOString(),
+            relatedCoinIds: Array.isArray(r.related_coin_ids) ? r.related_coin_ids : [],
+          }));
+        cleaned = filterCleanEnglishNews([...mapped, ...extraMapped], limit);
+      }
+
+      return cleaned;
     }
   );
   return { data: value, cacheStatus };
@@ -1456,7 +1488,7 @@ export async function getAssetFullDetailCached(
   mint: string,
   hintKind?: AssetKind
 ): Promise<{ data: AssetDetailResponse; cacheStatus: CacheStatus }> {
-  const key = `sapa:asset-detail:v1:${mint}:${hintKind || "auto"}`;
+  const key = `sapa:asset-detail:v3:${mint}:${hintKind || "auto"}`;
   const { value, cacheStatus } = await cachedFetchWithMeta<AssetDetailResponse>(
     key,
     180,
@@ -1660,34 +1692,44 @@ export async function getAssetFullDetailCached(
         related_coin_ids?: string[];
       }
       const normalizeNews = (rows: RawNewsRow[]): NewsArticle[] =>
-        rows
-          .filter((r) => r.title && r.url)
-          .map((r, idx) => ({
-            id: `${r.posted_at || idx}-${r.title!.slice(0, 24)}`,
-            title: r.title!,
-            url: r.url!,
-            imageUrl: r.image || null,
-            author: r.author || null,
-            sourceName: r.source_name || "CoinGecko News",
-            postedAt: r.posted_at || new Date().toISOString(),
-            relatedCoinIds: Array.isArray(r.related_coin_ids) ? r.related_coin_ids : [],
-          }));
+        filterCleanEnglishNews(
+          rows
+            .filter((r) => r.title && r.url)
+            .map((r, idx) => ({
+              id: `${r.posted_at || idx}-${r.title!.slice(0, 24)}`,
+              title: r.title!,
+              url: r.url!,
+              imageUrl: r.image || null,
+              author: r.author || null,
+              sourceName: r.source_name || "CoinGecko News",
+              postedAt: r.posted_at || new Date().toISOString(),
+              relatedCoinIds: Array.isArray(r.related_coin_ids) ? r.related_coin_ids : [],
+            }))
+        );
 
-      const [generalNewsRaw, coinNewsRaw] = await Promise.all([
+      const [generalNewsPage1Raw, generalNewsPage2Raw, coinNewsRaw] = await Promise.all([
         cgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>("/news?per_page=20&page=1", 600).catch(
+          () => [] as RawNewsRow[]
+        ),
+        cgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>("/news?per_page=20&page=2", 600).catch(
           () => [] as RawNewsRow[]
         ),
         coingeckoCoinId
           ? cgFetch<RawNewsRow[] | { data?: RawNewsRow[] }>(
-              `/news?coin_id=${encodeURIComponent(coingeckoCoinId)}&per_page=10`,
+              `/news?coin_id=${encodeURIComponent(coingeckoCoinId)}&per_page=20`,
               600
             ).catch(() => [] as RawNewsRow[])
           : Promise.resolve([] as RawNewsRow[]),
       ]);
 
-      const generalNews = normalizeNews(
-        Array.isArray(generalNewsRaw) ? generalNewsRaw : generalNewsRaw.data || []
-      );
+      const generalNews = normalizeNews([
+        ...(Array.isArray(generalNewsPage1Raw)
+          ? generalNewsPage1Raw
+          : generalNewsPage1Raw.data || []),
+        ...(Array.isArray(generalNewsPage2Raw)
+          ? generalNewsPage2Raw
+          : generalNewsPage2Raw.data || []),
+      ]);
       const coinNewsCandidates = normalizeNews(
         Array.isArray(coinNewsRaw) ? coinNewsRaw : coinNewsRaw.data || []
       );
